@@ -1,0 +1,19 @@
+[package]
+name = "sofadec-platform-linux"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+sofadec-platform = { workspace = true }
+sofadec-core = { workspace = true }
+serde = { workspace = true }
+evdev = { workspace = true }
+x11rb = { workspace = true }
+inotify = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+bluer = { workspace = true }
+tokio = { workspace = true }
+futures-util = { workspace = true }

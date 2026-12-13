@@ -1,0 +1,485 @@
+use gpui_kit::{AppContext as _, Modifiers, TestAppContext, px, size};
+use sofadec_app::app::{DeckApp, EditingScope};
+use sofadec_app::pages::buttons::binding_key_id;
+use sofadec_core::{Action, AppProfile, ButtonId, ButtonTrigger, ConfigStore};
+use sofadec_platform::{OutKey, WindowIdentity};
+
+fn draw(cx: &mut gpui_kit::VisualTestContext) {
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+    });
+}
+
+fn click_selector(cx: &mut gpui_kit::VisualTestContext, selector: &'static str) {
+    draw(cx);
+    let bounds = cx
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("missing debug selector: {selector}"));
+    cx.simulate_click(bounds.center(), Modifiers::default());
+    draw(cx);
+}
+
+fn init_window(
+    cx: &mut TestAppContext,
+    store: ConfigStore,
+) -> (gpui_kit::Entity<DeckApp>, &mut gpui_kit::VisualTestContext) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+    });
+    let mut deck_slot = None;
+    let (_, cx) = cx.add_window_view(|window, cx| {
+        cx.set_reduce_motion(true);
+        let view = cx.new(|cx| DeckApp::with_store(window, cx, Some(store), false));
+        deck_slot = Some(view.clone());
+        gpui_kit::component::Root::new(view, window, cx)
+    });
+    let view = deck_slot.unwrap();
+    cx.simulate_resize(size(px(980.), px(680.)));
+    draw(cx);
+    (view, cx)
+}
+
+#[gpui_kit::test]
+fn tab_navigation_and_remote_key_selection(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let store = ConfigStore::new(dir.path().to_path_buf());
+    let (view, cx) = init_window(cx, store);
+
+    assert_eq!(view.read_with(cx, |app, _| app.tab), 0);
+
+    click_selector(cx, "tab-buttons");
+    assert_eq!(view.read_with(cx, |app, _| app.tab), 1);
+
+    click_selector(cx, "remote-key-VolumeUp");
+    assert_eq!(
+        view.read_with(cx, |app, _| app.selected_button),
+        ButtonId::VolumeUp
+    );
+
+    click_selector(cx, "tab-profiles");
+    assert_eq!(view.read_with(cx, |app, _| app.tab), 2);
+
+    click_selector(cx, "tab-about");
+    assert_eq!(view.read_with(cx, |app, _| app.tab), 3);
+
+    click_selector(cx, "tab-device");
+    assert_eq!(view.read_with(cx, |app, _| app.tab), 0);
+}
+
+#[gpui_kit::test]
+fn profile_dialog_prefills_current_window_and_persists(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let store = ConfigStore::new(dir.path().to_path_buf());
+    let (view, cx) = init_window(cx, store.clone());
+
+    view.update(cx, |app, cx| {
+        app.set_current_window(Some(WindowIdentity {
+            process: "google-chrome".into(),
+            wm_class: "Google-chrome".into(),
+            wm_instance: "google-chrome".into(),
+            title: "Example".into(),
+        }));
+        app.set_current_window(Some(WindowIdentity {
+            process: "sofadec-app".into(),
+            wm_class: "sofadec-app".into(),
+            wm_instance: "sofadec-app".into(),
+            title: "SofaDeck".into(),
+        }));
+        app.tab = 2;
+        cx.notify();
+    });
+
+    click_selector(cx, "add-current-window");
+    assert!(
+        cx.debug_bounds("dialog-0").is_some(),
+        "profile dialog should open"
+    );
+    assert!(
+        cx.debug_bounds("dialog-ok").is_some(),
+        "profile dialog should render a visible save button"
+    );
+
+    click_selector(cx, "dialog-ok");
+    cx.update(|_, _| {});
+    cx.background_executor.run_until_parked();
+    draw(cx);
+
+    let saved = store.load_profiles().unwrap();
+    assert_eq!(saved.profiles.len(), 1);
+    assert_eq!(saved.profiles[0].name, "google-chrome");
+    assert_eq!(saved.profiles[0].match_exe, vec!["google-chrome"]);
+    assert_eq!(saved.profiles[0].match_wm_class, vec!["Google-chrome"]);
+    assert!(saved.profiles[0].enabled);
+
+    view.update(cx, |app, _| {
+        app.current_window = Some(WindowIdentity {
+            process: "google-chrome".into(),
+            wm_class: "Google-chrome".into(),
+            wm_instance: "google-chrome".into(),
+            title: "Other tab".into(),
+        });
+        let router = app.active_router();
+        assert_eq!(
+            router.active_profile().map(|p| p.name.as_str()),
+            Some("google-chrome")
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn action_editor_opens_and_escape_closes_without_saving(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let store = ConfigStore::new(dir.path().to_path_buf());
+    let (view, cx) = init_window(cx, store.clone());
+
+    view.update(cx, |app, cx| {
+        app.tab = 1;
+        app.selected_button = ButtonId::Youtube;
+        cx.notify();
+    });
+
+    let selector: &'static str = Box::leak(
+        format!(
+            "edit-binding-{}",
+            binding_key_id(ButtonId::Youtube, ButtonTrigger::SingleClick)
+        )
+        .into_boxed_str(),
+    );
+    click_selector(cx, selector);
+    assert!(
+        cx.debug_bounds("dialog-0").is_some(),
+        "action editor dialog should open"
+    );
+
+    cx.simulate_keystrokes("escape");
+    cx.background_executor.run_until_parked();
+    draw(cx);
+    assert!(
+        cx.debug_bounds("dialog-0").is_none(),
+        "escape should close dialog"
+    );
+
+    let saved = store.load_key_bindings().unwrap();
+    assert_eq!(
+        saved
+            .bindings
+            .action_for(ButtonId::Youtube, ButtonTrigger::SingleClick),
+        None
+    );
+
+    click_selector(cx, selector);
+    click_selector(cx, "dialog-cancel");
+    cx.background_executor.run_until_parked();
+    draw(cx);
+    assert!(
+        cx.debug_bounds("dialog-0").is_none(),
+        "cancel button should close dialog without saving"
+    );
+    let saved = store.load_key_bindings().unwrap();
+    assert_eq!(
+        saved
+            .bindings
+            .action_for(ButtonId::Youtube, ButtonTrigger::SingleClick),
+        None
+    );
+}
+
+#[gpui_kit::test]
+fn action_editor_select_and_save_persists_binding(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let store = ConfigStore::new(dir.path().to_path_buf());
+    let (_view, cx) = init_window(cx, store.clone());
+    click_selector(cx, "tab-buttons");
+    click_selector(cx, "remote-key-Mic");
+
+    let selector: &'static str = Box::leak(
+        format!(
+            "edit-binding-{}",
+            binding_key_id(ButtonId::Mic, ButtonTrigger::SingleClick)
+        )
+        .into_boxed_str(),
+    );
+    click_selector(cx, selector);
+    assert!(
+        cx.debug_bounds("dialog-ok").is_some(),
+        "action editor must render a visible save button"
+    );
+    assert!(cx.debug_bounds("dialog-cancel").is_some());
+
+    click_selector(cx, "action-preset-select");
+    cx.simulate_keystrokes("down down down down down down down down down enter");
+    cx.background_executor.run_until_parked();
+    draw(cx);
+
+    click_selector(cx, "dialog-ok");
+    cx.background_executor.run_until_parked();
+    draw(cx);
+    assert!(
+        cx.debug_bounds("dialog-0").is_none(),
+        "clicking save should close the dialog"
+    );
+
+    let saved = store.load_key_bindings().unwrap();
+    assert_eq!(
+        saved
+            .bindings
+            .action_for(ButtonId::Mic, ButtonTrigger::SingleClick),
+        Some(&Action::ContextMenu)
+    );
+
+    // Re-opening and saving without touching the dropdown must keep the current binding.
+    click_selector(cx, selector);
+    click_selector(cx, "dialog-ok");
+    cx.background_executor.run_until_parked();
+    draw(cx);
+    let saved = store.load_key_bindings().unwrap();
+    assert_eq!(
+        saved
+            .bindings
+            .action_for(ButtonId::Mic, ButtonTrigger::SingleClick),
+        Some(&Action::ContextMenu)
+    );
+}
+
+#[gpui_kit::test]
+fn profile_override_and_global_binding_persist_independently(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let store = ConfigStore::new(dir.path().to_path_buf());
+    let (view, cx) = init_window(cx, store.clone());
+
+    cx.update(|window, cx| {
+        view.update(cx, |app, cx| {
+            app.set_binding(
+                ButtonId::Youtube,
+                ButtonTrigger::SingleClick,
+                Some(Action::KeyCombo {
+                    keys: vec![OutKey::LeftCtrl, OutKey::C],
+                }),
+                window,
+                cx,
+            );
+
+            app.profiles.profiles.push(AppProfile {
+                id: "p1".into(),
+                name: "终端".into(),
+                enabled: true,
+                match_exe: vec!["gnome-terminal".into()],
+                match_wm_class: vec![],
+                overrides: Default::default(),
+            });
+            app.scope = EditingScope::Profile(0);
+            app.set_binding(
+                ButtonId::Youtube,
+                ButtonTrigger::SingleClick,
+                Some(Action::LaunchApp {
+                    target: "htop".into(),
+                }),
+                window,
+                cx,
+            );
+        });
+    });
+
+    let saved_profiles = store.load_profiles().unwrap();
+    assert_eq!(saved_profiles.profiles.len(), 1);
+    assert_eq!(
+        saved_profiles.profiles[0]
+            .overrides
+            .action_for(ButtonId::Youtube, ButtonTrigger::SingleClick),
+        Some(&Action::LaunchApp {
+            target: "htop".into()
+        })
+    );
+
+    let global = store.load_key_bindings().unwrap();
+    assert_eq!(
+        global
+            .bindings
+            .action_for(ButtonId::Youtube, ButtonTrigger::SingleClick),
+        Some(&Action::KeyCombo {
+            keys: vec![OutKey::LeftCtrl, OutKey::C]
+        })
+    );
+
+    view.update(cx, |app, _| {
+        let win = WindowIdentity {
+            process: "gnome-terminal".into(),
+            wm_class: "Gnome-terminal".into(),
+            wm_instance: "gnome-terminal".into(),
+            title: "Shell".into(),
+        };
+        let mut router = sofadec_core::Router::new(app.bindings.clone(), app.profiles.clone());
+        router.set_window(Some(win));
+        assert_eq!(
+            router.action_for(ButtonId::Youtube, ButtonTrigger::SingleClick),
+            Some(Action::LaunchApp {
+                target: "htop".into()
+            })
+        );
+
+        router.set_window(Some(WindowIdentity {
+            process: "google-chrome".into(),
+            wm_class: "Google-chrome".into(),
+            wm_instance: "google-chrome".into(),
+            title: "Browser".into(),
+        }));
+        assert_eq!(
+            router.action_for(ButtonId::Youtube, ButtonTrigger::SingleClick),
+            Some(Action::KeyCombo {
+                keys: vec![OutKey::LeftCtrl, OutKey::C]
+            })
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn remote_diagram_bottom_chin_matches_real_hardware(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let store = ConfigStore::new(dir.path().to_path_buf());
+    let (_view, cx) = init_window(cx, store);
+    click_selector(cx, "tab-buttons");
+
+    let body = cx.debug_bounds("remote-body").expect("remote body bounds");
+    let power = cx.debug_bounds("remote-key-Power").expect("power bounds");
+    let input = cx
+        .debug_bounds("remote-key-InputSwitch")
+        .expect("input switch bounds");
+
+    let body_bottom = body.origin.y + body.size.height;
+    let power_chin = body_bottom - (power.origin.y + power.size.height);
+    let input_chin = body_bottom - (input.origin.y + input.size.height);
+
+    assert_eq!(body.size.width, px(164.));
+    // 124px bottom padding + 1px outer border stroke; physical remote is 122mm x 38mm (~3.21).
+    assert_eq!(power_chin, px(125.));
+    assert_eq!(input_chin, px(125.));
+    assert!(
+        power_chin > px(82.),
+        "bottom buttons must sit above the semicircular bottom cap"
+    );
+    let aspect = body.size.height / body.size.width;
+    assert!(
+        (3.1..=3.25).contains(&aspect),
+        "remote body aspect ratio {aspect} should match the slender physical remote (~3.21)"
+    );
+
+    for selector in [
+        "remote-key-Back",
+        "remote-key-Mic",
+        "remote-key-Home",
+        "remote-key-VolumeMute",
+    ] {
+        let key = cx.debug_bounds(selector).expect("middle round key bounds");
+        assert_eq!(
+            key.size.width,
+            px(52.),
+            "{selector} diameter should match the physical ~32% body-width ratio"
+        );
+    }
+}
+
+#[gpui_kit::test]
+fn dpad_ring_is_concentric_with_remote_top_cap(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let store = ConfigStore::new(dir.path().to_path_buf());
+    let (_view, cx) = init_window(cx, store);
+    click_selector(cx, "tab-buttons");
+
+    let body = cx.debug_bounds("remote-body").expect("remote body bounds");
+    let dpad = cx.debug_bounds("remote-dpad").expect("dpad bounds");
+
+    assert_eq!(
+        dpad.size.width, dpad.size.height,
+        "dpad must stay a true circle rather than shrinking into an ellipse"
+    );
+    assert!(
+        (dpad.center().x - body.center().x).abs() <= px(0.5),
+        "dpad and body must share the same horizontal center"
+    );
+    let cap_center_y = body.origin.y + body.size.width / 2.;
+    assert!(
+        (dpad.center().y - cap_center_y).abs() <= px(0.5),
+        "dpad center {} must coincide with the top semicircle center {cap_center_y} for uniform curvature",
+        dpad.center().y
+    );
+}
+
+#[gpui_kit::test]
+fn youtube_and_netflix_labels_fit_inside_circles(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let store = ConfigStore::new(dir.path().to_path_buf());
+    let (_view, cx) = init_window(cx, store);
+    click_selector(cx, "tab-buttons");
+
+    for (key, label) in [
+        ("remote-key-Youtube", "remote-label-Youtube"),
+        ("remote-key-Netflix", "remote-label-Netflix"),
+    ] {
+        let circle = cx.debug_bounds(key).expect("circle button bounds");
+        let text = cx.debug_bounds(label).expect("label bounds");
+        assert_eq!(circle.size.width, px(52.));
+        assert_eq!(circle.size.height, px(52.));
+        assert!(
+            text.size.height < px(20.),
+            "{label} wrapped onto multiple lines: {:?}",
+            text.size
+        );
+        assert!(
+            text.size.width <= px(44.),
+            "{label} width {:?} exceeds comfortable chord inside 52px circle",
+            text.size.width
+        );
+        assert!((text.center().x - circle.center().x).abs() <= px(0.5));
+        assert!((text.center().y - circle.center().y).abs() <= px(0.5));
+    }
+}
+
+#[gpui_kit::test]
+fn assistant_button_dots_match_hardware_layout(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let store = ConfigStore::new(dir.path().to_path_buf());
+    let (_view, cx) = init_window(cx, store);
+    click_selector(cx, "tab-buttons");
+
+    let mic = cx.debug_bounds("remote-key-Mic").expect("mic bounds");
+    let blue = cx.debug_bounds("assistant-dot-blue").expect("blue dot");
+    let red = cx.debug_bounds("assistant-dot-red").expect("red dot");
+    let green = cx.debug_bounds("assistant-dot-green").expect("green dot");
+    let yellow = cx.debug_bounds("assistant-dot-yellow").expect("yellow dot");
+
+    assert!(blue.size.width >= px(9.));
+    assert!(yellow.size.width >= red.size.width && red.size.width >= px(4.));
+    assert!(red.size.width > green.size.width);
+
+    assert!(blue.center().x < red.center().x && blue.center().y < red.center().y);
+    assert!(green.center().x > red.center().x && green.center().y < red.center().y);
+    assert!((yellow.center().x - red.center().x).abs() <= px(0.5));
+    assert!(yellow.center().y > red.center().y);
+
+    for dot in [blue, red, green, yellow] {
+        assert!(dot.origin.x >= mic.origin.x);
+        assert!(dot.origin.y >= mic.origin.y);
+        assert!(dot.origin.x + dot.size.width <= mic.origin.x + mic.size.width);
+        assert!(dot.origin.y + dot.size.height <= mic.origin.y + mic.size.height);
+    }
+}
+
+#[test]
+fn remote_diagram_icons_are_embedded_in_app_assets() {
+    use gpui_kit::AssetSource as _;
+    use gpui_kit::assets::IconName as Lucide;
+
+    for icon in [
+        Lucide::ArrowLeft,
+        Lucide::House,
+        Lucide::Power,
+        Lucide::VolumeX,
+    ] {
+        let path = icon.path();
+        let loaded = sofadec_app::AppAssets
+            .load(&path)
+            .unwrap_or_else(|e| panic!("failed to load {path}: {e}"));
+        assert!(loaded.is_some(), "icon not embedded in AppAssets: {path}");
+    }
+}

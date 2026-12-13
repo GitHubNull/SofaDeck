@@ -1,0 +1,11 @@
+# Google Chromecast Voice Remote (VID 18d1, PID 9450 / 9451)
+# Must sort before 71-seat.rules / 73-seat-late.rules: those only run the uaccess
+# builtin and attach the seat tag when TAG=="uaccess" is already present.
+# USB exposes idVendor/idProduct; Bluetooth HID-over-GATT (uhid) exposes id/vendor and id/product.
+KERNEL=="event*", SUBSYSTEM=="input", ATTRS{idVendor}=="18d1", ATTRS{idProduct}=="9450", TAG+="uaccess", GROUP="input", MODE="0660"
+KERNEL=="event*", SUBSYSTEM=="input", ATTRS{idVendor}=="18d1", ATTRS{idProduct}=="9451", TAG+="uaccess", GROUP="input", MODE="0660"
+KERNEL=="event*", SUBSYSTEM=="input", ATTRS{id/vendor}=="18d1", ATTRS{id/product}=="9450", TAG+="uaccess", GROUP="input", MODE="0660"
+KERNEL=="event*", SUBSYSTEM=="input", ATTRS{id/vendor}=="18d1", ATTRS{id/product}=="9451", TAG+="uaccess", GROUP="input", MODE="0660"
+
+# Virtual keyboard/mouse device created by SofaDeck
+KERNEL=="uinput", ACTION=="add", GROUP="uinput", MODE="0660", OPTIONS+="static_node=uinput"

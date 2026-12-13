@@ -1,0 +1,87 @@
+# AI 03 标准维护工作流
+
+本文定义 AI 编程代理在 SofaDeck 仓库中执行常见任务的标准步骤（SOP）、验证命令与文档同步清单。
+
+## 1. 通用开工流程
+
+1. **读约束**：确认已读 `AGENTS.md` 与 `doc/ai/01-context.md`，并查看 `doc/ai/handover/README.md` 中最新一篇转交文档（新会话接手时必读）。
+2. **查现状**：先读目标模块源码（不要凭记忆猜 API，尤其是 `gpui-kit 0.13` 与 `evdev 0.13`）。
+   - 查阅 `gpui-kit` 本地源码：`$CARGO_HOME/registry/src/*/gpui-kit-0.13.0/src/` 与 `gpui-component-0.13.0/src/`。
+   - 查阅参考实现：只读查看 `tmp/ref/MoteDeck`，**绝不写入**。
+3. **守边界**：确认改动属于 v1 范围；v2（语音、托盘、自启、Windows/macOS 后端）只留 trait 不实现。
+4. **小步验证**：改纯逻辑先跑对应 `test/tests/*.rs`，改 UI 先跑无头测试再目视检查。
+
+## 2. SOP A：新增或修改 `Action` 动作类型
+
+1. **修改 `src/core/src/action.rs`**：
+   - 在 `Action` 枚举中添加变体（`snake_case` 序列化）。
+   - 在 `from_value` 中补充载荷解析与语义校验（非法载荷必须返回 `Action::Disabled`）。
+   - 更新 `is_key_hold()`（若该动作支持按下保持）、`label()`、`Display`/摘要。
+2. **修改 `src/engine/src/executor.rs`**：
+   - 在 `execute_trigger`（以及必要的 `hold_start` / `hold_end`）中实现执行逻辑。若注入新键码，确认 `OutKey` 在 `platform` 与 `platform-linux/keycode_table.rs` 中同步添加且码值 ≤ 247。
+3. **修改 `src/app/src/pages/buttons.rs`**：
+   - 在 `presets()` 中添加预设项，或在 `ActionEditor` 中添加参数输入 UI。
+4. **补充测试**：
+   - `test/tests/config.rs`：合法载荷往返序列化 + 非法载荷降级为 `Disabled`。
+   - `test/tests/executor.rs`：Mock 注入器验证调用序列。
+5. **同步文档**：`doc/usage/03-keybinding.md`、`doc/dev/03-core-gesture.md`、`doc/ai/02-module-map.md`。
+
+## 3. SOP B：修改手势时序或状态转换
+
+1. 修改 `src/core/src/gesture.rs`（优先改 `GestureRecognizer` 纯状态机，再检查 `GestureEngine` 的 `next_deadline` 是否覆盖新定时器）。
+2. 检查是否影响以下不变量：
+   - 长按触发后是否仍抑制单击？
+   - 从“无次级手势”切换到“有次级手势”或反向切换时，进行中的 Hold 是否会卡住？
+   - 看门狗（10s）和 `reset()` 是否仍能释放所有 Hold？
+3. 在 `test/tests/gesture.rs` 中用虚拟 `Instant` 补充确定性测试（禁止在测试里 `sleep`）。
+4. 同步更新 `doc/usage/03-keybinding.md` 与 `doc/dev/03-core-gesture.md` 中的时间常量表。
+
+## 4. SOP C：修改或新增配置字段
+
+1. 修改 `src/core/src/mapping.rs` 或 `profile.rs`：
+   - 新增字段必须加 `#[serde(default)]`，保证旧版本 JSON 能无缝加载。
+   - 若涉及布局覆盖，检查 `overlaid_with` 是否保持三态语义（`None` 继承、`Disabled` 清除、有效值覆盖）。
+2. 检查 `ConfigStore` 的版本检查逻辑：`schema_version > 1` 必须继续返回 `UnsupportedVersion`。
+3. 在 `test/tests/config.rs` 中补充：旧格式 JSON 反序列化、覆盖合并优先级测试。
+4. 同步更新 `doc/usage/03-keybinding.md` / `04-app-profiles.md` 中的 JSON 示例。
+
+## 5. SOP D：修改 GPUI 界面（`src/app`）
+
+1. **API 核对**：写 builder 方法前先 grep `gpui-component-0.13.0` 确认签名（如 `ButtonVariants`、`FontWeight`、`DialogContent`、`SelectState`）。
+2. ** borrow 检查**：在 `cx.listener` / `cx.spawn` 前克隆需要的 `Entity` 和 `Theme`（`let theme = cx.theme().clone();`），避免 `E0502` / `E0382`。
+3. **对话框**：使用 `let entity = cx.entity();` + `content.child(...)` 模式；不要在 `Fn` 闭包里直接捕获 `&mut DeckApp`。
+4. **添加测试选择器**：为可交互元素添加 `.debug_selector(|| "stable-id".into())`。
+5. **补充无头测试**：在 `test/tests/ui.rs` 中使用 `DeckApp::with_store(window, cx, Some(temp_store), false)` + `Root::new` + 双帧 `draw` 编写测试。
+6. **目视验证**：在 X11 桌面上运行 `cargo run -p sofadec-app`，将窗口截图保存到 `tmp/screenshots/`（不要提交到 git）。
+
+## 6. 交付前强制验证清单
+
+每次交付前必须依次执行并通过：
+
+```bash
+# 1. 格式化检查
+cargo fmt --all -- --check
+
+# 2. Clippy 静态检查（必须零告警）
+cargo clippy --workspace --all-targets
+
+# 3. 全量测试（含无头 UI 测试，加速链接）
+CARGO_PROFILE_DEV_DEBUG=0 cargo test --workspace
+
+# 4. 确认 GUI 可编译
+cargo build -p sofadec-app -p sofadec-cli
+```
+
+## 7. 文档同步对照表
+
+| 改动类型 | 必须同步更新的文档 |
+| --- | --- |
+| 安装脚本 / udev / 构建依赖 | `doc/usage/01-install.md`、`doc/dev/01-getting-started.md` |
+| 配对流程 / 设备 VID/PID / 热插拔 | `doc/usage/02-pairing.md`、`doc/dev/04-platform-linux.md` |
+| 手势 / 默认映射 / 动作类型 | `doc/usage/03-keybinding.md`、`doc/dev/03-core-gesture.md` |
+| 前台窗口匹配 / 布局覆盖 | `doc/usage/04-app-profiles.md`、`doc/dev/02-architecture.md` |
+| GPUI 页面 / 组件 / 测试方式 | `doc/dev/05-ui.md` |
+| 键码表 / `OutKey` / 调试 CLI | `doc/dev/06-keycodes.md`、`README.md` |
+| 架构分层 / 设计不变量 / 目录规范 | `AGENTS.md`、`doc/ai/01-context.md`、`doc/ai/02-module-map.md` |
+
+上一篇：[AI 02 模块地图与 API 索引](02-module-map.md) · 返回：[README](../../README.md)

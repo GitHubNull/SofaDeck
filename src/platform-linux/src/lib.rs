@@ -1,0 +1,22 @@
+#[cfg(target_os = "linux")]
+pub mod atvv;
+#[cfg(target_os = "linux")]
+mod evdev_source;
+#[cfg(target_os = "linux")]
+mod keycode_table;
+#[cfg(target_os = "linux")]
+mod uinput_sink;
+#[cfg(target_os = "linux")]
+mod x11_window;
+
+#[cfg(target_os = "linux")]
+pub use evdev_source::{EvdevSource, find_remote_nodes, sysfs_remote_identity, watch_input_nodes};
+#[cfg(target_os = "linux")]
+pub use keycode_table::{KeycodeTable, MAX_X11_SAFE_EVDEV_CODE, out_key_code};
+#[cfg(target_os = "linux")]
+pub use uinput_sink::UinputSink;
+#[cfg(target_os = "linux")]
+pub use x11_window::{X11WindowTracker, is_wayland_session, read_active_window};
+
+#[cfg(not(target_os = "linux"))]
+compile_error!("sofadec-platform-linux is only supported on Linux");

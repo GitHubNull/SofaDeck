@@ -1,0 +1,106 @@
+# 01 开发环境搭建
+
+本教程面向准备参与 SofaDeck 开发或维护的工程师，介绍如何从零搭建可编译、可测试、可调试的开发环境。
+
+## 1. 前置依赖
+
+在 Linux Mint 上，除了 Rust 工具链外，编译 `gpui-kit` 与 `evdev` / `x11rb` 通常需要以下系统库（大多数桌面系统已自带，若编译报 `pkg-config` 找不到库可补齐）：
+
+```bash
+sudo apt update
+sudo apt install -y build-essential pkg-config libudev-dev libx11-dev libxkbcommon-dev libxkbcommon-x11-dev libssl-dev
+```
+
+## 2. 安装 Rust 1.100.1
+
+仓库根目录包含 `rust-toolchain.toml`：
+
+```toml
+[toolchain]
+channel = "1.100.1"
+components = ["rustfmt", "clippy"]
+```
+
+只要安装了 `rustup`，在项目目录下执行任何 `cargo` 命令都会自动下载并切换到 **1.100.1**。
+
+如果身处国内网络，官方源下载超时，可使用 USTC 镜像手动安装：
+
+```bash
+RUSTUP_DIST_SERVER=https://mirrors.ustc.edu.cn/rust-static \
+  rustup toolchain install 1.100.1 --profile minimal --component rustfmt,clippy
+```
+
+> **为什么不能降低 Rust 版本？**
+> `gpui-kit = "=0.13.0"` 默认启用 `gpui-pre 0.3.16` 后端，其中使用了 `str::trim_prefix_suffix` 等较新标准库 API；依赖树中的 `gpui-fast` 也使用了 `drop_guard` 特性。低于 1.100 的编译器会直接报错。
+
+## 3. 首次构建与运行
+
+```bash
+# 检查整个工作区（最快，适合日常改代码时验证类型）
+cargo check --workspace
+
+# 构建 CLI 与 GUI
+cargo build -p sofadec-cli -p sofadec-app
+
+# 运行单元/集成/无头 UI 测试
+cargo test --workspace
+
+# 静态检查
+cargo clippy --workspace --all-targets
+```
+
+> **加速调试构建**：`gpui` 的完整调试符号会使二进制超过 800MB，链接较慢。如果不需要单步调试依赖库内部，可在命令前加环境变量关闭 debuginfo（保留 `debug_assertions`，不影响 `debug_selector` 无头测试）：
+> ```bash
+> CARGO_PROFILE_DEV_DEBUG=0 cargo test -p sofadec-tests --test ui
+> ```
+
+## 4. 配置硬件调试权限
+
+如果需要在真机上调试遥控器捕获与模拟注入，请执行：
+
+```bash
+sudo bash script/install.sh
+# 注销并重新登录，使 input / uinput 用户组生效
+```
+
+详细说明见 [../usage/01-install.md](../usage/01-install.md)。
+
+## 5. 常用开发工作流
+
+### 场景 A：修改纯逻辑（手势、动作、配置）
+
+只改动 `src/core` 或 `src/engine` 时，无需连接遥控器或打开 GUI，直接运行：
+
+```bash
+cargo test -p sofadec-tests --test gesture --test config --test executor
+```
+
+### 场景 B：修改 GPUI 界面
+
+1. 优先在 `test/tests/ui.rs` 中补充或更新无头 UI 测试（基于 `gpui_kit::TestAppContext`，不依赖 X11 显示服务器）。
+2. 在 Linux Mint X11 桌面上运行 `cargo run -p sofadec-app` 进行目视检查。
+3. 如需排查布局命中区域，可给组件添加 `.debug_selector(|| "my-id".into())`，在测试中通过 `cx.debug_bounds("my-id")` 获取坐标。
+
+> **关于桌面自动化点击**：如果宿主机运行了 RustDesk 等远程控制软件并持有 X11 Grab，`xdotool click` 等合成点击可能无法送达窗口。此时无头 UI 测试是最可靠的自动化回归手段；目视验证可使用 `gnome-screenshot -w` 截图。
+
+### 场景 C：调试真实遥控器键码或前台窗口
+
+```bash
+# 查看原始 evdev 键码（按 Ctrl+C 退出）
+cargo run -p sofadec-cli -- learn
+
+# 实时查看前台窗口的 process / wm_class / wm_instance / title
+cargo run -p sofadec-cli -- watch
+
+# 以 debug 日志级别运行无头引擎
+RUST_LOG=sofadec=debug cargo run -p sofadec-cli -- run
+```
+
+## 6. 目录与提交约定
+
+- 所有新 crate 必须放在 `src/` 下，并在根 `Cargo.toml` 的 `[workspace] members` 中登记。
+- 测试代码统一放在 `test/tests/`。
+- 临时脚本、截图放在 `tmp/`（已加入 `.gitignore` 的 `tmp/screenshots/` 等路径请勿提交）。
+- 修改公开行为后，同步更新 `doc/usage/` 和 `doc/dev/` 中的相关文档。
+
+下一篇：[02 整体架构](02-architecture.md)

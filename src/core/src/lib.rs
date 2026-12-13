@@ -1,0 +1,30 @@
+pub mod action;
+pub mod atomic;
+pub mod button;
+pub mod config;
+pub mod gesture;
+pub mod mapping;
+pub mod profile;
+pub mod router;
+
+pub use action::{Action, ActionError, MAX_COMPOSITE_STEPS};
+pub use button::{ButtonId, ButtonTrigger};
+pub use config::{ConfigError, ConfigStore};
+pub use gesture::{BindingLookup, GestureEffect, GestureEngine, GestureRecognizer};
+pub use mapping::{ButtonBindings, SecondaryBindings};
+pub use profile::{AppProfile, AppProfilesDoc, KeyBindingsDoc};
+pub use router::Router;
+
+use button::ButtonTrigger as Trigger;
+
+impl BindingLookup for ButtonBindings {
+    fn action_for(&self, button: ButtonId, trigger: Trigger) -> Option<Action> {
+        self.action_for(button, trigger).cloned()
+    }
+}
+
+impl BindingLookup for Router {
+    fn action_for(&self, button: ButtonId, trigger: Trigger) -> Option<Action> {
+        Router::action_for(self, button, trigger)
+    }
+}
