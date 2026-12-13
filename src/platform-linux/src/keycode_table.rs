@@ -45,7 +45,8 @@ impl KeycodeTable {
             // Verified on 18d1:9450 over BlueZ HID-over-GATT (Linux input-event-codes 0x24c/0x24d).
             (0x24c, ButtonId::Youtube),
             (0x24d, ButtonId::Netflix),
-            (KeyCode::KEY_PROG1.0, ButtonId::InputSwitch),
+            // On 18d1:9450 the physical input-source (▣) key reports KEY_TV (377) above;
+            // KEY_PLAYPAUSE (164) is declared in the bitmap but emitted by no physical key.
         ];
         Self {
             map: pairs.into_iter().collect(),

@@ -70,7 +70,7 @@ sofadec-cli (bin: sofadec)  sofadec-app (lib + bin: sofadec-app)
   - `Router::new(bindings, profiles)`、`set_window(Option<WindowIdentity>) -> bool`、`action_for(button, trigger) -> Option<Action>`、`effective_bindings() -> ButtonBindings`、`active_profile()`、`global_mut()`、`profiles_mut()`。
 - `atomic.rs` / `config.rs`：
   - `atomic_write(path, bytes)`：同目录临时文件 + `sync_all` + `rename`。
-  - `ConfigStore::new(root)` / `user_default()`：`~/.config/sofadec/` 下的 `key_bindings.json`、`app_profiles.json`、`keycodes.json`。
+  - `ConfigStore::new(root)` / `user_default()`：`~/.config/sofadec/` 下的 `key_bindings.yaml`、`app_profiles.yaml`、`keycodes.yaml`（serde_yaml，不兼容旧 JSON）。
 
 ## 4. `src/platform-linux`（`sofadec-platform-linux`）
 
@@ -108,7 +108,7 @@ sofadec-cli (bin: sofadec)  sofadec-app (lib + bin: sofadec-app)
   - `app.rs::DeckApp`：
     - `new(window, cx)` → `with_store(window, cx, ConfigStore::user_default().ok(), true)`。
     - `with_store(window, cx, store, start_engine)`：测试传 `start_engine = false`。
-    - `commit(window, cx)`：原子保存两个 JSON + 发送 `UpdateConfig` + 刷新 scope 下拉框。
+    - `commit(window, cx)`：原子保存两个 YAML + 发送 `UpdateConfig` + 刷新 scope 下拉框。
     - `set_current_window(win)`：忽略 `process == "sofadec-app"`，维护 `last_external_window` 供“用当前窗口新建”预填。
   - `pages/buttons.rs`：`binding_key_id(button, trigger) -> u64`（`(button as u8 as u64) * 4 + trigger_ix`），`presets()`（`LazyLock<Vec<...>>`），动作编辑器对话框。
   - `pages/profiles.rs`：布局卡片列表、`open_profile_dialog`（`index == Some(usize::MAX)` 表示用当前外部窗口新建）。

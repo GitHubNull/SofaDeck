@@ -2,7 +2,7 @@
 
 把蓝牙电视遥控器变成电脑的快捷键面板。使用 **Rust + [GPUI Kit](https://github.com/longbridge/gpui-component)** 构建，功能参考 [MoteDeck](https://github.com/HZDavy/MoteDeck)。
 
-> **当前版本**：v0.1.0（v1）
+> **当前版本**：v0.2.0（v1）
 > **已支持平台**：Linux Mint / Ubuntu（X11 会话，如 Cinnamon）
 > **首发适配硬件**：Google Chromecast Voice Remote（USB VID:PID `18d1:9450` / `18d1:9451`）
 > **架构预留**：Windows、macOS 平台后端，以及 v2 的 ATVV 按住说话（语音输入）、系统托盘与开机自启。
@@ -20,7 +20,7 @@
 - **内核级独占捕获与注入**：通过 Linux `evdev`（`EVIOCGRAB`）直接读取遥控器，避免与桌面媒体键冲突；通过 `uinput` 注入虚拟键盘/鼠标事件。
 - **语音键触发（ATVV 桥接）**：Chromecast 语音键不走标准 HID 通道，SofaDeck 通过 ATVV GATT 私有通道自动握手并捕获按下/松开事件，可像普通按键一样绑定任意动作（仅按键事件，不含语音音频采集）。
 - **蓝牙断连自动恢复**：基于 `inotify` 监听 `/dev/input`，遥控器休眠唤醒或重连后自动重新捕获。
-- **原子化 JSON 配置**：配置文件带版本号，采用临时文件 + `fsync` + `rename` 原子写入；未知动作类型自动降级为“禁用”（fail-closed），不会导致整个配置损坏。
+- **原子化 YAML 配置**：配置文件带版本号，采用临时文件 + `fsync` + `rename` 原子写入；未知动作类型自动降级为“禁用”（fail-closed），不会导致整个配置损坏。
 - **图形化设置界面**：设备状态、可视化遥控器按键映射、应用布局管理、关于页面，修改即时生效并落盘。
 
 ## 快速开始

@@ -82,34 +82,37 @@
 ### 应用与组合
 
 - `launch_app`：参数 `target`（启动命令）。不含空格时直接执行；含空格时通过 `sh -c` 执行，标准输入输出重定向到空设备。
-- `composite`：顺序执行多个子动作，参数 `steps` 为动作数组（1～20 步，不允许嵌套 `composite`）。目前需直接编辑 JSON 配置使用。
+- `composite`：顺序执行多个子动作，参数 `steps` 为动作数组（1～20 步，不允许嵌套 `composite`）。目前需直接编辑 YAML 配置使用。
 
-## 5. 直接编辑 JSON 配置（进阶）
+## 5. 直接编辑 YAML 配置（进阶）
 
-配置文件位于 `~/.config/sofadec/key_bindings.json`。格式示例：
+配置文件位于 `~/.config/sofadec/key_bindings.yaml`。格式示例：
 
-```json
-{
-  "schema_version": 1,
-  "bindings": {
-    "ok": { "kind": "return" },
-    "back": { "kind": "delete_backward" },
-    "mic": { "kind": "key_combo", "keys": ["left_super", "space"] },
-    "youtube": {
-      "kind": "mouse_move",
-      "dx": 60,
-      "dy": 0
-    }
-  },
-  "secondary_bindings": {
-    "ok": {
-      "double_click": { "kind": "mouse_left_click" },
-      "long_press": { "kind": "launch_app", "target": "google-chrome" }
-    }
-  }
-}
+```yaml
+schema_version: 1
+bindings:
+  ok:
+    kind: return
+  back:
+    kind: delete_backward
+  mic:
+    kind: key_combo
+    keys:
+    - left_super
+    - space
+  youtube:
+    kind: mouse_move
+    dx: 60
+    dy: 0
+secondary_bindings:
+  ok:
+    double_click:
+      kind: mouse_left_click
+    long_press:
+      kind: launch_app
+      target: google-chrome
 ```
 
-> **安全容错**：如果手动填写了无法识别的 `kind`（例如未来 v2 的 `voice_hold_2`）或非法参数，SofaDeck 会将该条绑定自动降级为“无动作”，不会影响其他按键的加载。修改 JSON 后，可在“设备”页点击 **“重新加载配置”** 使其生效。
+> **安全容错**：如果手动填写了无法识别的 `kind`（例如未来 v2 的 `voice_hold_2`）或非法参数，SofaDeck 会将该条绑定自动降级为“无动作”，不会影响其他按键的加载。修改 YAML 后，可在“设备”页点击 **“重新加载配置”** 使其生效。
 
 上一篇：[02 配对与连接](02-pairing.md) · 下一篇：[04 按应用切换布局](04-app-profiles.md)

@@ -17,7 +17,7 @@ pub enum ConfigError {
     #[error("config io error: {0}")]
     Io(#[from] std::io::Error),
     #[error("config parse error: {0}")]
-    Parse(#[from] serde_json::Error),
+    Parse(#[from] serde_yaml::Error),
     #[error(transparent)]
     Atomic(#[from] AtomicWriteError),
     #[error("unsupported schema version {0}")]
@@ -44,15 +44,15 @@ impl ConfigStore {
     }
 
     pub fn key_bindings_path(&self) -> PathBuf {
-        self.root.join("key_bindings.json")
+        self.root.join("key_bindings.yaml")
     }
 
     pub fn profiles_path(&self) -> PathBuf {
-        self.root.join("app_profiles.json")
+        self.root.join("app_profiles.yaml")
     }
 
     pub fn keycodes_path(&self) -> PathBuf {
-        self.root.join("keycodes.json")
+        self.root.join("keycodes.yaml")
     }
 
     pub fn load_keycode_overrides(&self) -> BTreeMap<u16, ButtonId> {
@@ -60,7 +60,7 @@ impl ConfigStore {
         let Ok(raw) = fs::read_to_string(path) else {
             return BTreeMap::new();
         };
-        serde_json::from_str(&raw).unwrap_or_default()
+        serde_yaml::from_str(&raw).unwrap_or_default()
     }
 
     pub fn load_key_bindings(&self) -> Result<KeyBindingsDoc, ConfigError> {
@@ -71,7 +71,7 @@ impl ConfigStore {
             return Ok(doc);
         }
         let raw = fs::read_to_string(&path)?;
-        let mut doc: KeyBindingsDoc = serde_json::from_str(&raw)?;
+        let mut doc: KeyBindingsDoc = serde_yaml::from_str(&raw)?;
         if doc.schema_version > 1 {
             return Err(ConfigError::UnsupportedVersion(doc.schema_version));
         }
@@ -80,7 +80,7 @@ impl ConfigStore {
     }
 
     pub fn save_key_bindings(&self, doc: &KeyBindingsDoc) -> Result<(), ConfigError> {
-        write_json_atomic(&self.key_bindings_path(), doc)
+        write_yaml_atomic(&self.key_bindings_path(), doc)
     }
 
     pub fn load_profiles(&self) -> Result<AppProfilesDoc, ConfigError> {
@@ -91,7 +91,7 @@ impl ConfigStore {
             return Ok(doc);
         }
         let raw = fs::read_to_string(&path)?;
-        let mut doc: AppProfilesDoc = serde_json::from_str(&raw)?;
+        let mut doc: AppProfilesDoc = serde_yaml::from_str(&raw)?;
         if doc.schema_version > 1 {
             return Err(ConfigError::UnsupportedVersion(doc.schema_version));
         }
@@ -100,13 +100,15 @@ impl ConfigStore {
     }
 
     pub fn save_profiles(&self, doc: &AppProfilesDoc) -> Result<(), ConfigError> {
-        write_json_atomic(&self.profiles_path(), doc)
+        write_yaml_atomic(&self.profiles_path(), doc)
     }
 }
 
-fn write_json_atomic<T: Serialize>(path: &Path, value: &T) -> Result<(), ConfigError> {
-    let mut text = serde_json::to_string_pretty(value)?;
-    text.push('\n');
+fn write_yaml_atomic<T: Serialize>(path: &Path, value: &T) -> Result<(), ConfigError> {
+    let mut text = serde_yaml::to_string(value)?;
+    if !text.ends_with('\n') {
+        text.push('\n');
+    }
     atomic_write(path, text.as_bytes())?;
     Ok(())
 }

@@ -9,7 +9,7 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use bluer::gatt::remote::CharacteristicWriteRequest;
 use bluer::{DeviceEvent, DeviceProperty, Uuid};
@@ -82,8 +82,9 @@ async fn run<F: Fn(VoiceKeyEvent)>(stop: Arc<AtomicBool>, emit: F) {
             return;
         }
     };
+    let mut sessions = 0u32;
     while !stop.load(Ordering::Relaxed) {
-        if let Err(e) = listen_once(&adapter, &stop, &emit).await {
+        if let Err(e) = listen_once(&adapter, &stop, &emit, &mut sessions).await {
             if !stop.load(Ordering::Relaxed) {
                 tracing::debug!("ATVV bridge: {e}; retrying");
             }
@@ -96,6 +97,7 @@ async fn listen_once<F: Fn(VoiceKeyEvent)>(
     adapter: &bluer::Adapter,
     stop: &AtomicBool,
     emit: &F,
+    sessions: &mut u32,
 ) -> Result<(), String> {
     let device = find_atvv_device(adapter)
         .await?
@@ -147,7 +149,10 @@ async fn listen_once<F: Fn(VoiceKeyEvent)>(
         .await
         .map_err(|e| format!("watch device events: {e}"))?;
     let mut link = Box::pin(link);
-    tracing::info!("ATVV voice bridge attached");
+    *sessions += 1;
+    let session_id = *sessions;
+    let attached_at = Instant::now();
+    tracing::info!("ATVV voice bridge attached (session #{session_id})");
     loop {
         if stop.load(Ordering::Relaxed) {
             return Ok(());
@@ -160,12 +165,22 @@ async fn listen_once<F: Fn(VoiceKeyEvent)>(
                             emit(event);
                         }
                     }
-                    None => return Err("control channel closed".to_string()),
+                    None => {
+                        tracing::warn!(
+                            "ATVV voice bridge control channel closed: session #{session_id} lasted {:.1}s",
+                            attached_at.elapsed().as_secs_f64()
+                        );
+                        return Err("control channel closed".to_string());
+                    }
                 }
             }
             link_event = link.next() => {
                 match link_event {
                     Some(DeviceEvent::PropertyChanged(DeviceProperty::Connected(false))) => {
+                        tracing::warn!(
+                            "ATVV voice bridge disconnected: session #{session_id} lasted {:.1}s",
+                            attached_at.elapsed().as_secs_f64()
+                        );
                         return Err("device disconnected".to_string());
                     }
                     Some(_) => {}

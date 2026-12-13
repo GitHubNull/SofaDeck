@@ -45,19 +45,23 @@ pub const MOUSE_REPEAT_INTERVAL: Duration = Duration::from_millis(50);
 
 使用 `#[serde(tag = "kind", rename_all = "snake_case")]` 序列化，例如：
 
-```json
-{ "kind": "key_combo", "keys": ["left_ctrl", "left_shift", "s"] }
+```yaml
+kind: key_combo
+keys:
+- left_ctrl
+- left_shift
+- s
 ```
 
 ### 自定义 `Deserialize`
 
-`Action` 没有直接使用 `#[derive(Deserialize)]`，而是先解析为 `serde_json::Value`，再经 `Action::from_value(value)` 转换：
+`Action` 没有直接使用 `#[derive(Deserialize)]`，而是先解析为 `serde_yaml::Value`，再经 `Action::from_value(value)` 转换：
 
 1. 未知 `kind`（例如未来 v2 的 `voice_hold_2`）→ 返回 `Action::Disabled`。
 2. 载荷类型错误（如 `keys` 不是数组）→ 返回 `Action::Disabled`。
 3. 语义校验失败（空组合键、空启动目标、空组合动作、嵌套组合动作、超过 20 步）→ 返回 `Action::Disabled`。
 
-**设计目的**：一个手误或新版本遗留的字段，绝不能导致整个 `key_bindings.json` 解析失败、丢失用户所有映射。
+**设计目的**：一个手误或新版本遗留的字段，绝不能导致整个 `key_bindings.yaml` 解析失败、丢失用户所有映射。
 
 ## 3. 绑定与三态覆盖（`mapping.rs`）
 

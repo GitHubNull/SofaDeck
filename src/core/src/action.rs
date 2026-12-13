@@ -1,5 +1,5 @@
 use serde::{Deserialize, Deserializer, Serialize};
-use serde_json::Value;
+use serde_yaml::Value;
 use sofadec_platform::OutKey;
 use thiserror::Error;
 
@@ -181,7 +181,7 @@ impl Action {
     /// Fail-closed parse: unknown v2 action kinds or malformed payloads degrade
     /// to `Disabled` so a single bad binding never wipes out the whole config.
     fn from_value(value: Value) -> Self {
-        let Some(obj) = value.as_object() else {
+        let Some(obj) = value.as_mapping() else {
             return Action::Disabled;
         };
         let kind = obj.get("kind").and_then(Value::as_str).unwrap_or("");
@@ -214,7 +214,7 @@ impl Action {
 
         let parsed = match kind {
             "key_combo" => {
-                serde_json::from_value(obj.get("keys").cloned().unwrap_or(Value::Array(vec![])))
+                serde_yaml::from_value(obj.get("keys").cloned().unwrap_or(Value::Sequence(vec![])))
                     .map(|keys| Action::KeyCombo { keys })
                     .unwrap_or(Action::Disabled)
             }
@@ -231,8 +231,8 @@ impl Action {
                     .to_string();
                 Action::LaunchApp { target }
             }
-            "composite" => serde_json::from_value::<Vec<Value>>(
-                obj.get("steps").cloned().unwrap_or(Value::Array(vec![])),
+            "composite" => serde_yaml::from_value::<Vec<Value>>(
+                obj.get("steps").cloned().unwrap_or(Value::Sequence(vec![])),
             )
             .map(|raw| Action::Composite {
                 steps: raw.into_iter().map(Action::from_value).collect(),

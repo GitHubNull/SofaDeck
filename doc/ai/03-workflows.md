@@ -39,11 +39,11 @@
 ## 4. SOP C：修改或新增配置字段
 
 1. 修改 `src/core/src/mapping.rs` 或 `profile.rs`：
-   - 新增字段必须加 `#[serde(default)]`，保证旧版本 JSON 能无缝加载。
+   - 新增字段必须加 `#[serde(default)]`，保证旧版本 YAML 能无缝加载。
    - 若涉及布局覆盖，检查 `overlaid_with` 是否保持三态语义（`None` 继承、`Disabled` 清除、有效值覆盖）。
 2. 检查 `ConfigStore` 的版本检查逻辑：`schema_version > 1` 必须继续返回 `UnsupportedVersion`。
-3. 在 `test/tests/config.rs` 中补充：旧格式 JSON 反序列化、覆盖合并优先级测试。
-4. 同步更新 `doc/usage/03-keybinding.md` / `04-app-profiles.md` 中的 JSON 示例。
+3. 在 `test/tests/config.rs` 中补充：旧格式 YAML 反序列化、覆盖合并优先级测试。
+4. 同步更新 `doc/usage/03-keybinding.md` / `04-app-profiles.md` 中的 YAML 示例。
 
 ## 5. SOP D：修改 GPUI 界面（`src/app`）
 

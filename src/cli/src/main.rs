@@ -223,9 +223,9 @@ fn cmd_config_path() -> anyhow::Result<()> {
     store.save_profiles(&profiles)?;
     println!("{}", store.root().display());
     println!(
-        "  key_bindings.json: {}",
+        "  key_bindings.yaml: {}",
         store.key_bindings_path().display()
     );
-    println!("  app_profiles.json: {}", store.profiles_path().display());
+    println!("  app_profiles.yaml: {}", store.profiles_path().display());
     Ok(())
 }

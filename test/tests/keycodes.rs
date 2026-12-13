@@ -31,6 +31,11 @@ fn chromecast_voice_remote_hardware_codes_map_to_logical_buttons() {
             "evdev code {code} should map to {expected:?}"
         );
     }
+    // 2026-12-13 hardware capture: ▣ input-source emits KEY_TV (377); KEY_PROG1 (148)
+    // and KEY_KBDILLUMUP (230) are not emitted by any physical key on 18d1:9450.
+    assert_eq!(table.lookup(377), Some(ButtonId::Tv));
+    assert_eq!(table.lookup(148), None);
+    assert_eq!(table.lookup(230), None);
 }
 
 #[test]

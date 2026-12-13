@@ -83,7 +83,7 @@ exit
 ["/dev/input/event12"] code=  28 (0x01c) UP   -> Ok
 ```
 
-如果某个按键显示为 `Unmapped`，请使用 `./target/debug/sofadec learn` 查看原始键码，并参考 [04-app-profiles.md](04-app-profiles.md) 或 [../dev/06-keycodes.md](../dev/06-keycodes.md) 中的 `keycodes.json` 覆盖方法进行补充。
+如果某个按键显示为 `Unmapped`，请使用 `./target/debug/sofadec learn` 查看原始键码，并参考 [04-app-profiles.md](04-app-profiles.md) 或 [../dev/06-keycodes.md](../dev/06-keycodes.md) 中的 `keycodes.yaml` 覆盖方法进行补充。
 
 ## 6. 休眠唤醒与热插拔
 

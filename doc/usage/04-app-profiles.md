@@ -56,34 +56,32 @@ SofaDeck 通过 X11 监听 `_NET_ACTIVE_WINDOW` 变化，获取前台窗口的�
 
 在布局编辑模式下点击卡片上的 **“清除覆盖”**，会移除该槽位的覆盖记录，恢复为“继承全局”。
 
-## 4. 手动管理布局（JSON）
+## 4. 手动管理布局（YAML）
 
-布局配置保存在 `~/.config/sofadec/app_profiles.json`：
+布局配置保存在 `~/.config/sofadec/app_profiles.yaml`：
 
-```json
-{
-  "schema_version": 1,
-  "profiles": [
-    {
-      "id": "profile-1734000000000",
-      "name": "浏览器",
-      "enabled": true,
-      "match_exe": ["google-chrome", "firefox"],
-      "match_wm_class": ["Google-chrome", "firefox"],
-      "overrides": {
-        "bindings": {
-          "ok": { "kind": "play_pause" },
-          "back": { "kind": "disabled" }
-        },
-        "secondary_bindings": {
-          "up": {
-            "long_press": { "kind": "mouse_wheel_up" }
-          }
-        }
-      }
-    }
-  ]
-}
+```yaml
+schema_version: 1
+profiles:
+- id: profile-1734000000000
+  name: 浏览器
+  enabled: true
+  match_exe:
+  - google-chrome
+  - firefox
+  match_wm_class:
+  - Google-chrome
+  - firefox
+  overrides:
+    bindings:
+      ok:
+        kind: play_pause
+      back:
+        kind: disabled
+    secondary_bindings:
+      up:
+        long_press:
+          kind: mouse_wheel_up
 ```
 
 - `id`：唯一标识符（界面自动生成，手动添加时请保持唯一）。
@@ -91,7 +89,7 @@ SofaDeck 通过 X11 监听 `_NET_ACTIVE_WINDOW` 变化，获取前台窗口的�
 - `enabled`：是否启用。
 - `match_exe`：进程名列表。
 - `match_wm_class`：WM_CLASS 列表。
-- `overrides`：结构与 `key_bindings.json` 相同，仅存放差异项。
+- `overrides`：结构与 `key_bindings.yaml` 相同，仅存放差异项。
 
 ## 5. 排查布局未生效
 

@@ -21,7 +21,7 @@
 1. 单击 / 双击（300ms）/ 长按（550ms）手势。
 2. 键盘组合键模拟、鼠标移动 / 点击 / 滚轮模拟、启动外部应用、组合动作（Composite）。
 3. 按前台应用（X11 `_NET_ACTIVE_WINDOW`）自动切换稀疏覆盖布局。
-4. 版本化 JSON 配置 + 原子写入 + Fail-closed 动作解析。
+4. 版本化 YAML 配置 + 原子写入 + Fail-closed 动作解析。
 5. 四页 GPUI 设置界面：设备 / 按键映射 / 应用布局 / 关于。
 6. CLI 调试工具：`scan` / `listen` / `learn` / `run` / `watch` / `inject-test` / `config-path`。
 7. 语音键经 ATVV GATT 通道触发（`sofadec-platform-linux/src/atvv.rs`，仅按键事件，不含语音音频）。
@@ -61,7 +61,7 @@
    - 捕获走内核 evdev（`EVIOCGRAB`），可接收任意 `u16` 键码（如 `KEY_TV = 377`、`KEY_VOICECOMMAND = 582`）。
    - uinput 注入键码**必须 ≤ 247**（`MAX_X11_SAFE_EVDEV_CODE`），因为 X11 keycode = evdev + 8 且上限 255。
 2. **Fail-closed 配置解析**：
-   - `Action::deserialize` 遇到未知 `kind`、类型错误或语义非法载荷时，必须降级为 `Action::Disabled`，绝不能导致整个 JSON 解析失败。
+   - `Action::deserialize` 遇到未知 `kind`、类型错误或语义非法载荷时，必须降级为 `Action::Disabled`，绝不能导致整个 YAML 解析失败。
 3. **稀疏覆盖（三态语义）**：
    - 缺省 / `None` = 继承全局；`Some(Action::Disabled)` = 显式屏蔽；其他 `Some(action)` = 覆盖。
    - 修改 `ButtonBindings::overlaid_with` 或 `Router` 时必须保持此语义。

@@ -1,6 +1,5 @@
 use std::fs;
 
-use serde_json::json;
 use sofadec_core::{
     Action, AppProfile, AppProfilesDoc, ButtonBindings, ButtonId, ButtonTrigger, ConfigStore,
     KeyBindingsDoc, Router,
@@ -59,15 +58,18 @@ fn default_bindings_match_motedeck_contract() {
 
 #[test]
 fn unknown_v2_action_fails_closed_to_disabled() {
-    let value = json!({
-        "schema_version": 1,
-        "bindings": {
-            "ok": {"kind": "return"},
-            "back": {"kind": "openmexia_device", "device": "lamp"},
-            "home": {"kind": "voice_hold_2"}
-        }
-    });
-    let doc: KeyBindingsDoc = serde_json::from_value(value).unwrap();
+    let yaml = r#"
+schema_version: 1
+bindings:
+  ok:
+    kind: return
+  back:
+    kind: openmexia_device
+    device: lamp
+  home:
+    kind: voice_hold_2
+"#;
+    let doc: KeyBindingsDoc = serde_yaml::from_str(yaml).unwrap();
     assert_eq!(
         doc.bindings
             .action_for(ButtonId::Ok, ButtonTrigger::SingleClick),
@@ -90,24 +92,23 @@ fn key_combo_roundtrip_and_validation() {
     let action = Action::KeyCombo {
         keys: vec![OutKey::LeftCtrl, OutKey::LeftShift, OutKey::S],
     };
-    let text = serde_json::to_string(&action).unwrap();
-    assert_eq!(
-        text,
-        r#"{"kind":"key_combo","keys":["left_ctrl","left_shift","s"]}"#
-    );
-    let parsed: Action = serde_json::from_str(&text).unwrap();
+    let text = serde_yaml::to_string(&action).unwrap();
+    let parsed: Action = serde_yaml::from_str(&text).unwrap();
     assert_eq!(parsed, action);
     assert!(parsed.validate().is_ok());
 
-    let empty: Action = serde_json::from_str(r#"{"kind":"key_combo","keys":[]}"#).unwrap();
+    let empty: Action = serde_yaml::from_str("kind: key_combo\nkeys: []\n").unwrap();
     assert_eq!(empty, Action::Disabled);
 
-    let nested = json!({
-        "kind": "composite",
-        "steps": [{"kind": "composite", "steps": [{"kind": "return"}]}]
-    });
+    let nested = r#"
+kind: composite
+steps:
+  - kind: composite
+    steps:
+      - kind: return
+"#;
     assert_eq!(
-        serde_json::from_value::<Action>(nested).unwrap(),
+        serde_yaml::from_str::<Action>(nested).unwrap(),
         Action::Disabled
     );
 }

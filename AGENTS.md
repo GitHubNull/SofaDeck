@@ -6,7 +6,7 @@
 
 - **目标**：用 Rust + `gpui-kit` 复刻 MoteDeck 的核心功能，将 Google Chromecast Voice Remote 变成 PC 快捷键面板。
 - **当前里程碑**：v1 —— 仅支持本机 Linux Mint（X11 会话）。
-- **v1 范围**：单击/双击/长按手势、键盘组合键与鼠标模拟、按前台应用自动切换布局、版本化原子 JSON 配置、四页 GPUI 设置界面、语音键经 ATVV GATT 通道触发（仅按键事件）。
+- **v1 范围**：单击/双击/长按手势、键盘组合键与鼠标模拟、按前台应用自动切换布局、版本化原子 YAML 配置、四页 GPUI 设置界面、语音键经 ATVV GATT 通道触发（仅按键事件）。
 - **明确推迟（v2+）**：ATVV 语音音频采集（按住说话）、系统托盘、开机自启、Windows/macOS 平台后端。这些仅在 `sofadec-platform` 中保留了标记 trait（`VoiceCapture`、`TrayIcon`、`AutoLaunch`），**不要提前实现**。
 - **原则**：功能对齐即可，不照搬 MoteDeck（Python）的实现路径。
 
@@ -29,12 +29,12 @@
   RUSTUP_DIST_SERVER=https://mirrors.ustc.edu.cn/rust-static rustup toolchain install 1.100.1 --profile minimal --component rustfmt,clippy
   ```
 - **`gpui-kit`**：精确锁定 `=0.13.0`（默认 `gpui-pre` 后端）。升级前必须全量回归 UI。
-- **关键 crate 版本**：`evdev 0.13`（注意 `KeyCode` / `EventSummary` API）、`x11rb 0.13`、`inotify 0.11`、`async-channel 2`、`directories 6`、`serde` / `serde_json`、`thiserror 2`。
+- **关键 crate 版本**：`evdev 0.13`（注意 `KeyCode` / `EventSummary` API）、`x11rb 0.13`、`inotify 0.11`、`async-channel 2`、`directories 6`、`serde` / `serde_yaml 0.9`（配置仅 YAML，无 JSON 兼容）、`thiserror 2`。
 
 ## 4. 不可破坏的设计不变量
 
 1. **非对称键码约束**：Chromecast 遥控器部分按键的 evdev 键码 > 247，超出 X11 键码上限（255 = evdev + 8）。因此**捕获必须直接走内核 evdev 节点**，而 **uinput 注入键码必须 ≤ 247**（见 `MAX_X11_SAFE_EVDEV_CODE`）。
-2. **Fail-closed 配置解析**：`Action::deserialize` 遇到未知 `kind` 或非法载荷时必须降级为 `Action::Disabled`，绝不能因单个绑定损坏导致整个 JSON 加载失败。
+2. **Fail-closed 配置解析**：`Action::deserialize` 遇到未知 `kind` 或非法载荷时必须降级为 `Action::Disabled`，绝不能因单个绑定损坏导致整个 YAML 加载失败。
 3. **稀疏覆盖（三态语义）**：应用布局中，槽位缺省表示“继承全局”，显式 `Action::Disabled` 表示“清除/屏蔽该键”。修改 `overlaid_with` 或 `Router` 时必须保持此语义。
 4. **手势时序**：双击窗口 300ms；长按阈值 550ms；长按触发后抑制单击；无次级手势的按键类动作按下即触发、松开释放（hold）；最长保持 10s 看门狗；鼠标移动长按重复间隔 50ms。
 5. **UI 线程安全**：GPUI 实体只能在 UI 线程更新。引擎通过 `async-channel` 向 UI 推送 `EngineEvent`，UI 通过 `std::sync::mpsc` 发送 `EngineCommand`。对话框闭包中需先 `let entity = cx.entity();`，再用 `entity.update(cx, ...)`。

@@ -30,18 +30,19 @@
 | `KEY_POWER` | 116 | `Power` | `Escape` | 兼容备用码 |
 | `KEY_COMPOSE` | 127 | `Menu` | `MouseRightClick` | 兼容备用码 |
 | `KEY_MENU` | 139 | `Menu` | `MouseRightClick` | 兼容备用码 |
-| `KEY_PROG1` | 148 | `InputSwitch` | `Disabled` | 兼容备用码 |
 | `KEY_COFFEE` | 152 | `Power` | `Escape` | ✅ **本机电源键实际键码**（固件复用了 COFFEE 码） |
 | `KEY_BACK` | 158 | `Back` | `Backspace` | ✅ 已在位图确认 |
-| `KEY_PLAYPAUSE` | 164 | `PlayPause` | `PlayPause` | ✅ 已在位图确认 |
+| `KEY_PLAYPAUSE` | 164 | `PlayPause` | `PlayPause` | ⚠️ 位图声明，但 2026-12-13 逐键实测**本机无物理键触发**（保留映射供其他设备/覆盖使用） |
 | `KEY_HOMEPAGE` | 172 | `Home` | `Super+D`（显示桌面） | ✅ 已在位图确认 |
 | `KEY_SEARCH` | 217 | `Mic` | `Disabled`（可自定义） | ⚠️ HID 侧仅位图声明（`0x0221`），固件 `0110` 实测**不上报 HID 事件**；实际触发走 ATVV 桥（见第 7 节） |
 | `KEY_KBDILLUMUP` | 230 | （未映射） | — | 位图中存在，保留待用 |
 | `KEY_SELECT` | 353 | `Ok` | `Return` | ✅ **本机方向盘中心 OK 实际键码** |
-| `KEY_TV` | 377 | `Tv` | `Alt+Tab` | ✅ 已在位图确认 |
+| `KEY_TV` | 377 | `Tv` | `Alt+Tab` | ✅ **本机底部 ▣ 输入源键实际键码**（2026-12-13 按键日志确认，界面中对应 `ButtonId::Tv`） |
 | `0x24c` | 588 | `Youtube` | `Disabled`（可自定义） | ✅ 已在位图确认（YouTube 快捷键） |
 | `0x24d` | 589 | `Netflix` | `Disabled`（可自定义） | ✅ 已在位图确认（Netflix 快捷键） |
 | `KEY_VOICECOMMAND` | 582 | `Mic` | `Disabled`（v2 语音预留） | 兼容备用码 |
+
+> **关于 `InputSwitch`**：`18d1:9450` 实物底部 ▣ 输入源键发出的是 `KEY_TV`（377），并非早期推测的 `KEY_PROG1`（148，已从内置表移除猜测映射）。`ButtonId::InputSwitch` 保留在枚举中仅用于配置兼容；本机绑定 ▣ 请使用 `ButtonId::Tv`。
 
 > **注意**：
 > - 本机实测读取 `/sys/.../inputXX/capabilities/key` 或 `/proc/bus/input/devices` 的 `B: KEY=` 时，**高位 64-bit 字排在最前**，解码时需将字列表倒序后再按小端位展开（契约测试见 `test/tests/keycodes.rs`）。
@@ -55,19 +56,17 @@ X11 协议规定键码范围为 `8..=255`，计算公式为 `x11_keycode = evdev
 - `OutKey` 中最大的 evdev 码为 `KEY_PREVIOUSSONG = 165`、`KEY_PLAYPAUSE = 164`、`KEY_NEXTSONG = 163`，全部远低于 247。
 - `UinputSink::new()` 在注册能力位图时会逐一校验 `code <= 247`，`key()` / `tap_combo()` 每次发送前也会二次校验，超限直接返回 `PlatformError::Uinput`。
 
-## 4. 自定义键码覆盖（`keycodes.json`）
+## 4. 自定义键码覆盖（`keycodes.yaml`）
 
-如果换用其他型号的遥控器（或固件升级后键码变化），可以在配置目录下新建 `~/.config/sofadec/keycodes.json` 扩展映射，无需重新编译：
+如果换用其他型号的遥控器（或固件升级后键码变化），可以在配置目录下新建 `~/.config/sofadec/keycodes.yaml` 扩展映射，无需重新编译：
 
-```json
-{
-  "158": "back",
-  "377": "tv",
-  "172": "home"
-}
+```yaml
+"158": back
+"377": tv
+"172": home
 ```
 
-- 这是一个扁平的 JSON 对象：键为十进制 evdev 码（字符串形式），值为 `ButtonId` 的 `snake_case` 序列化名（如 `"volume_up"`、`"input_switch"`）。
+- 这是一个扁平的 YAML 映射：键为十进制 evdev 码（需加引号的字符串形式，避免被解析为整数键），值为 `ButtonId` 的 `snake_case` 序列化名（如 `volume_up`、`input_switch`）。
 - `ConfigStore::load_keycode_overrides()` 读取该文件（文件不存在或解析失败时返回空表），引擎启动时通过 `KeycodeTable::with_overrides(...)` 合并到内置表之上。
 
 ## 5. 真机调试工作流
@@ -149,6 +148,7 @@ RUST_LOG=sofadec=debug cargo run -p sofadec-cli -- run
 - BlueZ 的 `StartNotify` 会话随 D-Bus 连接断开而失效，因此桥接是**常驻线程**而非一次性调用。
 - `bluer` 的 notify 流在 BLE 断连后**不会自动结束**，必须同时订阅 `device.events()` 监听 `Connected(false)`，断开即退出重连循环（每 2s 重试，找到已连接且包含 ATVV 服务的设备再附着）。
 - GET_CAPS 每次附着都重发（断连重连后必须重新握手）。
+- 观测日志：每次附着输出 `ATVV voice bridge attached (session #N)`；检测到 `Connected(false)` 或控制通道关闭时输出 WARN 日志记录该会话维持时长（`lasted X.Xs`），便于排查蓝牙瞬断；未连接时的 2s 重试原因仅在 `debug` 级别输出。
 - 实测按下语音键后遥控器会自动在 RX 通道开流音频（无需 MIC_OPEN）；v1 不订阅 RX，这些通知不会送达，无额外开销。
 
 ### 参考
