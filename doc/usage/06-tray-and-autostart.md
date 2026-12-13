@@ -1,0 +1,51 @@
+# 06 系统托盘与开机自启
+
+从 v2 起，SofaDeck 支持 Linux 系统托盘（StatusNotifierItem）与 XDG 开机自启，适合作为后台常驻的遥控器快捷键面板使用。
+
+## 1. 系统托盘
+
+在「设置」页的「系统集成」卡片中可管理两项开关：
+
+- **系统托盘**（默认开启）：在桌面顶栏/底栏托盘中显示青蓝色圆形图标。
+  - **左键点击图标**或选择菜单 **「显示主窗口」**：还原并前置主窗口。
+  - **选择菜单「退出」**：停止引擎、释放虚拟输入设备并完全退出进程。
+  - 开关即时生效，无需重启。
+- **关窗最小化到托盘**（默认开启）：
+  - 开启时，点击主窗口右上角的 **关闭（×）** 只是把窗口最小化到托盘，后台引擎继续工作。
+  - 关闭时，点击 **关闭（×）** 会直接停止后台引擎并退出应用。
+
+> **桌面环境兼容性**：托盘基于 freedesktop / KDE **StatusNotifierItem (SNI)** 实现（纯 Rust `ksni`，不依赖 `libappindicator` 系统库）。Linux Mint Cinnamon / KDE Plasma / XFCE 原生支持；若桌面缺少 SNI watcher，SofaDeck 会自动降级为普通窗口应用（关窗即退出），不影响按键映射功能。
+
+## 2. 开机自启
+
+在「设置」页打开 **「开机自启」** 开关：
+
+- SofaDeck 会在 `~/.config/autostart/sofadec.desktop` 写入标准桌面自启项，登录桌面后自动以 **`--minimized`（最小化到托盘）** 启动。
+- 再次关闭开关会删除该自启文件。
+- 启动时会以自启文件的实际存在与内容为准自动校正开关状态；若手动删除过文件，开关会显示为关闭。
+
+自启文件内容如下（`Exec` 指向当前运行的可执行文件绝对路径）：
+
+```ini
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=SofaDeck
+Comment=Chromecast Voice Remote shortcut panel
+Exec="/path/to/sofadec-app" --minimized
+Terminal=false
+NoDisplay=false
+X-GNOME-Autostart-enabled=true
+```
+
+> **提示**：如果你移动或重新编译了二进制位置（例如从 `target/debug/` 换成安装目录），请重新拨动一次「开机自启」开关以刷新路径。生产环境建议配合 `cargo build --release` 使用 `target/release/sofadec-app`。
+
+## 3. 命令行最小化启动
+
+无需修改配置，也可以在启动时直接最小化：
+
+```bash
+./target/release/sofadec-app --minimized
+```
+
+上一篇：[05 语音采集（按住说话）](05-voice-capture.md) · 返回：[README](../../README.md)

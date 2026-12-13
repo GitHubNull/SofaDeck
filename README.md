@@ -2,10 +2,10 @@
 
 把蓝牙电视遥控器变成电脑的快捷键面板。使用 **Rust + [GPUI Kit](https://github.com/longbridge/gpui-component)** 构建，功能参考 [MoteDeck](https://github.com/HZDavy/MoteDeck)。
 
-> **当前版本**：v0.2.0（v1）
+> **当前版本**：v0.3.0（v2）
 > **已支持平台**：Linux Mint / Ubuntu（X11 会话，如 Cinnamon）
 > **首发适配硬件**：Google Chromecast Voice Remote（USB VID:PID `18d1:9450` / `18d1:9451`）
-> **架构预留**：Windows、macOS 平台后端，以及 v2 的 ATVV 按住说话（语音输入）、系统托盘与开机自启。
+> **架构预留**：Windows、macOS 平台后端（`VoiceCapture`、`TrayIcon`、`AutoLaunch` 已在 Linux 落地）。
 
 ## 功能特性
 
@@ -18,10 +18,12 @@
   - 组合动作（顺序执行多个步骤，最多 20 步）。
 - **按应用自动切换布局（App Profiles）**：根据前台窗口的进程名（`/proc/<pid>/comm`）或 `WM_CLASS` 自动套用不同的按键映射；未覆盖的按键自动继承全局默认。
 - **内核级独占捕获与注入**：通过 Linux `evdev`（`EVIOCGRAB`）直接读取遥控器，避免与桌面媒体键冲突；通过 `uinput` 注入虚拟键盘/鼠标事件。
-- **语音键触发（ATVV 桥接）**：Chromecast 语音键不走标准 HID 通道，SofaDeck 通过 ATVV GATT 私有通道自动握手并捕获按下/松开事件，可像普通按键一样绑定任意动作（仅按键事件，不含语音音频采集）。
+- **语音键触发（ATVV 桥接）**：Chromecast 语音键不走标准 HID 通道，SofaDeck 通过 ATVV GATT 私有通道自动握手并捕获按下/松开事件，可像普通按键一样绑定任意动作。
+- **语音采集（按住说话，v2）**：订阅 ATVV RX 通道（`ab5e0003`，优先 `AcquireNotify`），协商 ATVV v1.0（回退 v0.4）并连续解码 IMA ADPCM；经去轰鸣/辅音 EQ/低架厚度/响度均衡、STFT 谱降噪、双路径喷麦与过载抑制、去齿音与前视限幅后落盘为本地 16kHz 单声道 WAV；与按键绑定并行，默认关闭。
+- **系统托盘与开机自启（v2）**：基于纯 Rust `ksni`（StatusNotifierItem）实现托盘图标、关窗最小化与菜单退出；支持 XDG autostart 登录自启（`--minimized`）。
 - **蓝牙断连自动恢复**：基于 `inotify` 监听 `/dev/input`，遥控器休眠唤醒或重连后自动重新捕获。
 - **原子化 YAML 配置**：配置文件带版本号，采用临时文件 + `fsync` + `rename` 原子写入；未知动作类型自动降级为“禁用”（fail-closed），不会导致整个配置损坏。
-- **图形化设置界面**：设备状态、可视化遥控器按键映射、应用布局管理、关于页面，修改即时生效并落盘。
+- **图形化设置界面**：设备状态、可视化遥控器按键映射、应用布局管理、通用设置（托盘/自启/录音）、关于页面，修改即时生效并落盘。
 
 ## 快速开始
 
@@ -81,15 +83,15 @@ SofaDeck/
 ├── src/                    # 所有 Rust 源码（Cargo workspace 成员）
 │   ├── platform/           # 平台抽象 trait 与共享类型
 │   ├── core/               # 纯逻辑：手势、映射、路由、原子配置
-│   ├── platform-linux/     # Linux 实现：evdev、uinput、X11、inotify、ATVV 语音键桥
-│   ├── engine/             # 运行时引擎（事件循环、动作执行器）
+│   ├── platform-linux/     # Linux 实现：evdev、uinput、X11、inotify、ATVV 语音/音频、托盘、自启
+│   ├── engine/             # 运行时引擎（事件循环、动作执行器、语音采集管线）
 │   ├── cli/                # 命令行前端（sofadec）
 │   └── app/                # GPUI Kit 图形界面（sofadec-app）
 ├── test/                   # 集成测试与无头 UI 测试（sofadec-tests）
 ├── script/                 # udev 规则、模块配置与安装脚本
 ├── doc/
-│   ├── usage/              # 使用文档（由简入繁 01 → 04）
-│   ├── dev/                # 面向人类的开发维护教程（01 → 06）
+│   ├── usage/              # 使用文档（由简入繁 01 → 06）
+│   ├── dev/                # 面向人类的开发维护教程（01 → 08）
 │   └── ai/                 # 面向 AI 编程代理的维护文档（01 → 03 + handover/ 转交记录）
 └── tmp/                    # 临时文件与截图（不提交到版本库）
 ```
@@ -101,6 +103,8 @@ SofaDeck/
   - [02 配对与连接](doc/usage/02-pairing.md)
   - [03 按键映射与手势](doc/usage/03-keybinding.md)
   - [04 按应用切换布局](doc/usage/04-app-profiles.md)
+  - [05 语音采集（按住说话）](doc/usage/05-voice-capture.md)
+  - [06 系统托盘与开机自启](doc/usage/06-tray-and-autostart.md)
 - **开发维护教程（人类）**：
   - [01 开发环境搭建](doc/dev/01-getting-started.md)
   - [02 整体架构](doc/dev/02-architecture.md)
@@ -108,10 +112,13 @@ SofaDeck/
   - [04 Linux 平台层](doc/dev/04-platform-linux.md)
   - [05 GPUI 界面层](doc/dev/05-ui.md)
   - [06 遥控器键码参考](doc/dev/06-keycodes.md)
+  - [07 语音音频采集管线](doc/dev/07-voice-pipeline.md)
+  - [08 系统托盘与开机自启](doc/dev/08-tray-and-autostart.md)
 - **AI 代理维护指引**：
   - [AGENTS.md](AGENTS.md)
   - [doc/ai/01-context.md](doc/ai/01-context.md) · [02-module-map.md](doc/ai/02-module-map.md) · [03-workflows.md](doc/ai/03-workflows.md)
   - [任务转交记录索引（doc/ai/handover/）](doc/ai/handover/README.md)
+- **版本历史**：[CHANGELOG.md](CHANGELOG.md)
 
 ## 测试
 

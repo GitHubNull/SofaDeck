@@ -40,7 +40,7 @@
 | `KEY_TV` | 377 | `Tv` | `Alt+Tab` | ✅ **本机底部 ▣ 输入源键实际键码**（2026-12-13 按键日志确认，界面中对应 `ButtonId::Tv`） |
 | `0x24c` | 588 | `Youtube` | `Disabled`（可自定义） | ✅ 已在位图确认（YouTube 快捷键） |
 | `0x24d` | 589 | `Netflix` | `Disabled`（可自定义） | ✅ 已在位图确认（Netflix 快捷键） |
-| `KEY_VOICECOMMAND` | 582 | `Mic` | `Disabled`（v2 语音预留） | 兼容备用码 |
+| `KEY_VOICECOMMAND` | 582 | `Mic` | `Disabled`（备用码） | 兼容备用码 |
 
 > **关于 `InputSwitch`**：`18d1:9450` 实物底部 ▣ 输入源键发出的是 `KEY_TV`（377），并非早期推测的 `KEY_PROG1`（148，已从内置表移除猜测映射）。`ButtonId::InputSwitch` 保留在枚举中仅用于配置兼容；本机绑定 ▣ 请使用 `ButtonId::Tv`。
 
@@ -127,29 +127,31 @@ RUST_LOG=sofadec=debug cargo run -p sofadec-cli -- run
 
 ## 7. ATVV 语音键桥接（`atvv.rs`）
 
-语音键不走 HID，而是走遥控器暴露的 **ATVV（Android TV Voice over BLE）GATT 服务**。引擎启动时 `sofadec-atvv` 线程通过 BlueZ D-Bus（`bluer` crate，独立 current-thread tokio runtime）完成握手并订阅控制通道，把语音键翻译成 `ButtonId::Mic` 的按下/松开喂给手势引擎——单击/双击/长按/绑定规则与其他键完全一致。**v1 不订阅音频通道、不解码语音。**
+语音键不走 HID，而是走遥控器暴露的 **ATVV（Android TV Voice over BLE）GATT 服务**。引擎启动时 `sofadec-atvv` 线程通过 BlueZ D-Bus（`bluer` crate，独立 current-thread tokio runtime）完成握手并订阅控制通道，把语音键翻译成 `ButtonId::Mic` 的按下/松开喂给手势引擎——单击/双击/长按/绑定规则与其他键完全一致。v2 起同时订阅 RX 音频通道，将音频包转发给语音采集 worker（详见 [07 语音音频采集管线](07-voice-pipeline.md)）。
 
 ### 协议要点（真机实测，固件 `0110`）
 
 | 项 | 值 |
 | --- | --- |
 | 服务 | `ab5e0001-5a21-4f05-bc7d-af01f617b664` |
-| TX（主机→遥控器，write-without-response） | `ab5e0002` |
-| RX（音频数据，notify） | `ab5e0003`（v1 不订阅） |
+| TX（主机→遥控器，write-without-response / `WriteOp::Command`） | `ab5e0002`（实测 GATT Flags 仅 `write-without-response`，用 `Request` 会被拒） |
+| RX（音频数据，notify） | `ab5e0003`（v2 订阅，转发给采集 worker） |
 | CTL（控制事件，notify） | `ab5e0004` |
-| 握手 | 连接后向 TX 写 `GET_CAPS = 0a 00 01 00 01`；遥控器回 `GET_CAPS_RESP`（本机：`0b 00 01 00 02 00 86 00 14`，codec 位掩码 `0x0002`、帧长 134 字节）。多数固件**未握手前不发任何语音事件** |
+| 握手 | 先订阅 CTL/RX，再向 TX 写 `GET_CAPS = 0a 01 00 00 03 03`（协商 ATVV v1.0）；本机回 `0b 01 00 02 03 00 f0 01 00 1a`（v1.0，16kHz，无头帧长 240B）。旧固件回 v0.x CAPS_RESP（如 `0b 00 04 00 02 00 86 00 14`），此时主机须在 `0x08` 时回 `MIC_OPEN = 0c 00 02`。多数固件**未握手前不发任何语音事件** |
 | 按下语音键 | CTL 收到单字节 `0x08`（START_SEARCH） |
-| 松开语音键 | CTL 收到单字节 `0x00`（AUDIO_STOP） |
-| 其他控制流量 | `0x04`（AUDIO_START）、`0x0a 00 xx`（帧同步）、`0x0b…`（能力响应）——**不产生按键事件**（`parse_ctl_event` 过滤） |
+| 松开语音键 | CTL 收到 `0x00`（v0.4）或 `0x00 02`（v1.0 HTT 松开，`AUDIO_STOP`） |
+| 其他控制流量 | `0x04`（AUDIO_START）、`0x0a…`（AUDIO_SYNC）、`0x0b…`（能力响应）——**不产生按键事件**（`parse_ctl_event` 过滤） |
 | 防御性 AUDIO_STOP | 按 **YouTube/Netflix 等其他键**时遥控器也会补发 `0x00`——多余 Release 对手势引擎是空操作，无害 |
 
 ### 实现注意
 
 - BlueZ 的 `StartNotify` 会话随 D-Bus 连接断开而失效，因此桥接是**常驻线程**而非一次性调用。
+- 订阅优先走 `ch.notify_io()`（BlueZ `AcquireNotify`，独立 `UnixDatagram` socket），避免 50 包/秒的 RX 音频经 D-Bus `PropertiesChanged` 时被合并/丢弃；不支持时回退 `ch.notify()`。
 - `bluer` 的 notify 流在 BLE 断连后**不会自动结束**，必须同时订阅 `device.events()` 监听 `Connected(false)`，断开即退出重连循环（每 2s 重试，找到已连接且包含 ATVV 服务的设备再附着）。
+- `bluer` 的 `CharacteristicWriteRequest::default()` 使用 `WriteOp::Command`（无响应写），与 `ab5e0002` 的 GATT Flags（仅 `write-without-response`）一致；切勿改成 `WriteOp::Request`。
 - GET_CAPS 每次附着都重发（断连重连后必须重新握手）。
-- 观测日志：每次附着输出 `ATVV voice bridge attached (session #N)`；检测到 `Connected(false)` 或控制通道关闭时输出 WARN 日志记录该会话维持时长（`lasted X.Xs`），便于排查蓝牙瞬断；未连接时的 2s 重试原因仅在 `debug` 级别输出。
-- 实测按下语音键后遥控器会自动在 RX 通道开流音频（无需 MIC_OPEN）；v1 不订阅 RX，这些通知不会送达，无额外开销。
+- 观测日志：每次附着输出 `ATVV voice bridge attached (session #N)` 与协商结果；检测到 `Connected(false)` 或控制通道关闭时输出 WARN 日志记录该会话维持时长（`lasted X.Xs`）；`debug` 级别记录前 4 个 RX 包头部与全部控制包。
+- v1.0 音频为无帧头连续 IMA ADPCM 流（`AUDIO_START` 复位、`AUDIO_SYNC` 校准），v0.4 为 6B 头独立帧；统一在 `voice/mod.rs` 解码并落 WAV。
 
 ### 参考
 

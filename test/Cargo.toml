@@ -1,6 +1,6 @@
 [package]
 name = "sofadec-tests"
-version = "0.2.0"
+version = "0.3.0"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -15,4 +15,5 @@ sofadec-app = { path = "../src/app" }
 gpui-kit = { workspace = true, features = ["test-support"] }
 async-channel = { workspace = true }
 serde_yaml = { workspace = true }
+hound = { workspace = true }
 tempfile = "3"

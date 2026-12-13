@@ -1,6 +1,6 @@
 # 02 整体架构
 
-SofaDeck 采用 **“平台抽象 + 纯逻辑核心 + 运行时引擎 + 多前端”** 的分层架构，目标是在 v1 支持 Linux X11 的同时，为未来 Windows / macOS 以及 v2 语音/托盘功能预留清晰的扩展点。
+SofaDeck 采用 **“平台抽象 + 纯逻辑核心 + 运行时引擎 + 多前端”** 的分层架构，在支持 Linux X11（含 v2 语音采集、系统托盘与开机自启）的同时，为未来 Windows / macOS 预留清晰的扩展点。
 
 ## 1. 分层视图
 
@@ -25,17 +25,19 @@ SofaDeck 采用 **“平台抽象 + 纯逻辑核心 + 运行时引擎 + 多前�
 │   - InputSource          │◄──│   - gesture: 手势状态机       │
 │   - InputInjector        │   │   - mapping: 绑定与三态覆盖   │
 │   - ActiveWindowTracker  │   │   - router: 布局路由合并      │
-│   - VoiceCapture (v2预留) │   │   - action: 动作模型与容错    │
-│   - TrayIcon/AutoLaunch  │   │   - config / atomic: 原子配置 │
-└────────────▲─────────────┘   └──────────────────────────────┘
-             │ 实现 trait
+│   - VoiceCapture          │   │   - action: 动作模型与容错    │
+│   - TrayIcon / AutoLaunch │   │   - config / atomic: 原子配置 │
+└────────────▲─────────────┘   │   - settings: 通用设置文档    │
+             │ 实现 trait      └──────────────────────────────┘
 ┌────────────┴────────────────────────────────────────────────┐
 │                  平台实现层 (Platform Backends)              │
 │   src/platform-linux (sofadec-platform-linux)               │
 │   ├── evdev_source: 设备枚举、EVIOCGRAB、事件解码、inotify   │
 │   ├── uinput_sink:  虚拟键盘/鼠标创建与事件注入              │
 │   ├── x11_window:   X11 _NET_ACTIVE_WINDOW 前台窗口追踪     │
-│   └── keycode_table: evdev 键码 ↔ 逻辑按键 / 输出键码映射    │
+│   ├── keycode_table: evdev 键码 ↔ 逻辑按键 / 输出键码映射    │
+│   ├── atvv + voice: ATVV 控制/音频 GATT 桥、ADPCM 解码、WAV  │
+│   └── tray + autostart: ksni SNI 托盘与 XDG 自启桌面项       │
 │   (未来) src/platform-windows / src/platform-macos          │
 └─────────────────────────────────────────────────────────────┘
 ```
@@ -69,7 +71,7 @@ SofaDeck 采用 **“平台抽象 + 纯逻辑核心 + 运行时引擎 + 多前�
   → GestureEngine::release(Ok, now)
       ├─ Hold 模式 → HoldEnd → UinputSink 释放 KEY_ENTER
       └─ 手势模式 → 触发 Trigger(Ok, SingleClick) → tap_combo / tap_key
-  → Engine 发送 EngineEvent::ActionExecuted 给 UI 展示“最近动作”
+  → Engine 发送 EngineEvent::ActionExecuted { button, label } 给 UI 展示“最近动作”并高亮对应遥控器按键
 ```
 
 ## 4. 引擎内部并发模型
@@ -82,9 +84,12 @@ SofaDeck 采用 **“平台抽象 + 纯逻辑核心 + 运行时引擎 + 多前�
 | **设备读取线程** (`sofadec-evdev-N`) | 每个打开的设备一个线程，向 `internal_tx` 发送 `Raw` / `DeviceGone` | 阻塞在 `fetch_events()` 上读取原始按键 |
 | **热插拔线程** (`sofadec-hotplug`) | `inotify` 监听 `/dev/input`，向 `internal_tx` 发送 `Hotplug` | 蓝牙休眠唤醒后触发重新枚举与 `EVIOCGRAB` |
 | **窗口追踪线程** (`sofadec-x11`) | 阻塞等待 X11 `PropertyNotify`，向 `internal_tx` 发送 `WindowChanged` | 更新前台窗口并触发布局切换 |
+| **ATVV 桥线程** (`sofadec-atvv`) | BlueZ D-Bus GATT 通知，向 `internal_tx` 发送 `Voice` / `VoiceCapture` | 语音键事件转发、RX 音频包转发给采集 worker |
+| **语音采集线程** (`sofadec-voice`) | 接收 `WorkerMsg`（音频包/结束/关闭），回调 `VoiceCaptureEvent` | 20B→134B 重组、IMA ADPCM 解码、WAV 原子落盘 |
+| **托盘线程** (`ksni` blocking) | 回调非阻塞推入 `async_channel<TrayCommand>`，UI 线程消费 | SNI 托盘图标、菜单与 watcher 重连 |
 
 **为什么命令通道需要 100ms 超时轮询？**
-引擎主循环在等待 `internal_rx` 时使用 `recv_timeout(100ms)`（无手势 deadline 时）。这样即使设备空闲、没有任何按键或窗口事件，`EngineCommand::UpdateConfig` / `Reconnect` / `Shutdown` 也能在最多 100ms 内被处理，保证 UI 修改即时生效。
+引擎主循环在等待 `internal_rx` 时使用 `recv_timeout(100ms)`（无手势 deadline 时）。这样即使设备空闲、没有任何按键或窗口事件，`EngineCommand::UpdateConfig` / `UpdateSettings` / `Reconnect` / `Shutdown` 也能在最多 100ms 内被处理，保证 UI 修改即时生效。
 
 ## 5. 跨平台扩展指南（Windows / macOS）
 
@@ -95,9 +100,9 @@ SofaDeck 采用 **“平台抽象 + 纯逻辑核心 + 运行时引擎 + 多前�
 3. 在 `sofadec-engine` 中将平台特定的 `spawn_linux_engine` 抽象为按 `cfg(target_os)` 分派的构造函数。
 4. `sofadec-app` 目前仅使用跨平台 API + 一个 Linux 特有的 `start_window_fallback` 回退线程，后续可将该回退逻辑收敛到引擎内部。
 
-## 6. v2 预留扩展点
+## 6. v2 能力边界
 
-- **ATVV 语音（按住说话）**：`sofadec-platform::VoiceCapture` 标记 trait。未来在 `platform-linux` 中实现基于 BlueZ GATT（ATVV 特征 UUID）的音频流读取，并在 `Action` 中新增语音动作类型（当前未知语音动作会 fail-closed 为 `Disabled`，保证配置前向兼容）。
-- **系统托盘与自启**：`TrayIcon` 与 `AutoLaunch` 标记 trait，可在 GUI 层接入 `ksni` / `tray-icon` 与 `auto-launch` crate。
+- **ATVV 语音采集（已实现）**：见 [07 语音音频采集管线](07-voice-pipeline.md)。当前仅落盘 WAV；若未来做语音识别，可在 `Action` 中新增语音动作类型（未知 `kind` 当前会 fail-closed 为 `Disabled`，保证配置前向兼容）。
+- **系统托盘与自启（已实现）**：见 [08 系统托盘与开机自启](08-tray-and-autostart.md)。
 
 上一篇：[01 开发环境搭建](01-getting-started.md) · 下一篇：[03 核心手势与映射逻辑](03-core-gesture.md)

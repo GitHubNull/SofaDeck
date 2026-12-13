@@ -3,27 +3,47 @@
 //! The Chromecast Voice Remote gates its voice button behind the vendor GATT
 //! service `ab5e0001` instead of the HID report map: pressing it sends
 //! `START_SEARCH (0x08)` on the control characteristic and releasing sends
-//! `AUDIO_STOP (0x00)`. This module subscribes to that channel, performs the
-//! `GET_CAPS` handshake, and forwards press/release to the engine so the voice
-//! button can be bound like any other key. Audio itself stays out of scope.
+//! `AUDIO_STOP (0x00)`. This module negotiates ATVV v1.0 (headerless continuous
+//! ADPCM) with a v0.4 fallback (`MIC_OPEN`/`MIC_CLOSE`, self-contained 6-byte
+//! header frames), and forwards key transitions to the engine plus raw audio
+//! packets, capabilities, and sync markers to the voice capture worker.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use bluer::gatt::WriteOp;
 use bluer::gatt::remote::CharacteristicWriteRequest;
 use bluer::{DeviceEvent, DeviceProperty, Uuid};
 use futures_util::StreamExt;
 
+use crate::voice::AudioEvent;
+use crate::voice::adpcm::{MAX_FRAME_LEN, MIN_FRAME_LEN};
+
 const ATVV_SERVICE: Uuid = Uuid::from_u128(0xab5e0001_5a21_4f05_bc7d_af01f617b664);
 const ATVV_CHAR_TX: Uuid = Uuid::from_u128(0xab5e0002_5a21_4f05_bc7d_af01f617b664);
+const ATVV_CHAR_RX: Uuid = Uuid::from_u128(0xab5e0003_5a21_4f05_bc7d_af01f617b664);
 const ATVV_CHAR_CTL: Uuid = Uuid::from_u128(0xab5e0004_5a21_4f05_bc7d_af01f617b664);
 
-/// GET_CAPS: protocol version 0.1, accept every codec the remote offers.
-const GET_CAPS: [u8; 5] = [0x0a, 0x00, 0x01, 0x00, 0x01];
+/// GET_CAPS: advertise ATVV v1.0, ADPCM 8/16 kHz, OnRequest | PTT | HTT.
+/// Remotes that only speak v0.x answer with their own v0.x CAPS_RESP.
+const GET_CAPS: [u8; 6] = [0x0a, 0x01, 0x00, 0x00, 0x03, 0x03];
+const AUDIO_STOP: [u8; 1] = [0x00];
 
 const RETRY_INTERVAL: Duration = Duration::from_secs(2);
 const STOP_POLL: Duration = Duration::from_millis(500);
+
+fn write_command() -> CharacteristicWriteRequest {
+    CharacteristicWriteRequest {
+        op_type: WriteOp::Command,
+        ..Default::default()
+    }
+}
+
+/// Builds the v0.4 `MIC_OPEN` command for the negotiated codec.
+pub fn mic_open_command(caps: &AtvvCaps) -> [u8; 3] {
+    [0x0c, 0x00, caps.codec_id()]
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VoiceKeyEvent {
@@ -31,19 +51,143 @@ pub enum VoiceKeyEvent {
     Released,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AtvvCaps {
+    pub version: u16,
+    pub codecs: u16,
+    pub frame_len: u16,
+    pub notify_len: u16,
+}
+
+impl AtvvCaps {
+    pub fn is_v10(&self) -> bool {
+        self.version >= 0x0100
+    }
+
+    /// Codec identifier used in v0.4 `MIC_OPEN` (`0x02` = 16 kHz, `0x01` = 8 kHz).
+    pub fn codec_id(&self) -> u8 {
+        if self.codecs & 0x0002 != 0 {
+            0x02
+        } else {
+            0x01
+        }
+    }
+}
+
 /// Maps a control-channel notification to a key event.
-/// `0x08` = START_SEARCH (button down), `0x00` = AUDIO_STOP (button up);
-/// everything else (`AUDIO_START 0x04`, `GET_CAPS_RESP 0x0b…`, frame sync
-/// `0x0a…`) is voice-session plumbing, not a key transition.
+/// `0x08` = START_SEARCH (button down); `0x00` = AUDIO_STOP (button up), with
+/// an optional reason byte in v1.0 (`[0x00, 0x02]` = HTT button release).
 pub fn parse_ctl_event(data: &[u8]) -> Option<VoiceKeyEvent> {
     match data {
         [0x08] => Some(VoiceKeyEvent::Pressed),
-        [0x00] => Some(VoiceKeyEvent::Released),
+        [0x00] | [0x00, 0x00 | 0x02] => Some(VoiceKeyEvent::Released),
         _ => None,
     }
 }
 
-pub fn spawn_voice_bridge<F>(stop: Arc<AtomicBool>, emit: F)
+/// Parses `AUDIO_SYNC` (`[0x0a, codec, seq(2, BE), predictor(2, BE), step_index]`).
+/// Returns `(seq, predictor, step_index)`.
+pub fn parse_audio_sync(data: &[u8]) -> Option<(u16, i16, u8)> {
+    if data.len() < 7 || data[0] != 0x0a || data[6] > 88 {
+        return None;
+    }
+    Some((
+        u16::from_be_bytes([data[2], data[3]]),
+        i16::from_be_bytes([data[4], data[5]]),
+        data[6],
+    ))
+}
+
+/// Parses `GET_CAPS_RESP` for both wire layouts:
+/// - v0.x: `[0x0b, ver(2), codecs(2, BE), frame_len(2, BE), notify_len(2, BE)]`
+/// - v1.0: `[0x0b, ver(2), codecs(1), interaction(1), frame_len(2, BE), ...]` (trailing bytes ignored)
+pub fn parse_caps_resp(data: &[u8]) -> Option<AtvvCaps> {
+    if data.len() < 7 || data[0] != 0x0b {
+        return None;
+    }
+    let version = u16::from_be_bytes([data[1], data[2]]);
+    let frame_len = u16::from_be_bytes([data[5], data[6]]);
+    if version >= 0x0100 {
+        if !(MIN_FRAME_LEN..=MAX_FRAME_LEN).contains(&usize::from(frame_len)) {
+            return None;
+        }
+        return Some(AtvvCaps {
+            version,
+            codecs: u16::from(data[3]),
+            frame_len,
+            notify_len: 0,
+        });
+    }
+    if data.len() < 9 || !(MIN_FRAME_LEN..=MAX_FRAME_LEN).contains(&usize::from(frame_len)) {
+        return None;
+    }
+    Some(AtvvCaps {
+        version,
+        codecs: u16::from_be_bytes([data[3], data[4]]),
+        frame_len,
+        notify_len: u16::from_be_bytes([data[7], data[8]]),
+    })
+}
+
+pub type AudioSink = Arc<dyn Fn(AudioEvent) + Send + Sync>;
+
+/// Notification stream preferring BlueZ `AcquireNotify` (dedicated socket, no
+/// D-Bus `PropertiesChanged` coalescing under high-rate audio traffic).
+enum CharStream {
+    Io(bluer::gatt::CharacteristicReader),
+    Notify(std::pin::Pin<Box<dyn futures_util::Stream<Item = Vec<u8>> + Send>>),
+}
+
+impl CharStream {
+    async fn subscribe(
+        ch: &bluer::gatt::remote::Characteristic,
+        label: &str,
+    ) -> Result<Self, String> {
+        match ch.notify_io().await {
+            Ok(reader) => {
+                tracing::debug!(
+                    characteristic = label,
+                    mtu = reader.mtu(),
+                    "ATVV subscribed via AcquireNotify"
+                );
+                Ok(Self::Io(reader))
+            }
+            Err(err) => {
+                tracing::debug!(
+                    characteristic = label,
+                    error = %err,
+                    "ATVV AcquireNotify unavailable, falling back to StartNotify"
+                );
+                let stream = ch
+                    .notify()
+                    .await
+                    .map_err(|e| format!("subscribe ATVV {label} channel: {e}"))?;
+                Ok(Self::Notify(Box::pin(stream)))
+            }
+        }
+    }
+
+    async fn next(&mut self) -> Option<Vec<u8>> {
+        match self {
+            Self::Io(reader) => match reader.recv().await {
+                Ok(data) if !data.is_empty() => Some(data),
+                // BlueZ closes the AcquireNotify socket on disconnect so the MTU
+                // is renegotiated on re-attach; bluer yields `Ok(vec![])` at EOF.
+                Ok(_) => {
+                    tracing::debug!("ATVV AcquireNotify socket reached EOF");
+                    None
+                }
+                Err(err) => {
+                    tracing::debug!(error = %err, "ATVV AcquireNotify read failed");
+                    None
+                }
+            },
+            Self::Notify(stream) => stream.next().await.filter(|data| !data.is_empty()),
+        }
+    }
+}
+
+pub fn spawn_voice_bridge<F>(stop: Arc<AtomicBool>, emit: F, audio: Option<AudioSink>)
 where
     F: Fn(VoiceKeyEvent) + Send + 'static,
 {
@@ -60,14 +204,14 @@ where
                     return;
                 }
             };
-            rt.block_on(run(stop, emit));
+            rt.block_on(run(stop, emit, audio));
         });
     if let Err(e) = spawned {
         tracing::warn!("ATVV bridge: cannot spawn thread: {e}");
     }
 }
 
-async fn run<F: Fn(VoiceKeyEvent)>(stop: Arc<AtomicBool>, emit: F) {
+async fn run<F: Fn(VoiceKeyEvent)>(stop: Arc<AtomicBool>, emit: F, audio: Option<AudioSink>) {
     let session = match bluer::Session::new().await {
         Ok(s) => s,
         Err(e) => {
@@ -83,8 +227,18 @@ async fn run<F: Fn(VoiceKeyEvent)>(stop: Arc<AtomicBool>, emit: F) {
         }
     };
     let mut sessions = 0u32;
+    let mut caps: Option<AtvvCaps> = None;
     while !stop.load(Ordering::Relaxed) {
-        if let Err(e) = listen_once(&adapter, &stop, &emit, &mut sessions).await {
+        if let Err(e) = listen_once(
+            &adapter,
+            &stop,
+            &emit,
+            audio.as_ref(),
+            &mut sessions,
+            &mut caps,
+        )
+        .await
+        {
             if !stop.load(Ordering::Relaxed) {
                 tracing::debug!("ATVV bridge: {e}; retrying");
             }
@@ -97,7 +251,9 @@ async fn listen_once<F: Fn(VoiceKeyEvent)>(
     adapter: &bluer::Adapter,
     stop: &AtomicBool,
     emit: &F,
+    audio: Option<&AudioSink>,
     sessions: &mut u32,
+    caps: &mut Option<AtvvCaps>,
 ) -> Result<(), String> {
     let device = find_atvv_device(adapter)
         .await?
@@ -107,6 +263,7 @@ async fn listen_once<F: Fn(VoiceKeyEvent)>(
         .await
         .map_err(|e| format!("list GATT services: {e}"))?;
     let mut tx = None;
+    let mut rx = None;
     let mut ctl = None;
     for service in services {
         let uuid = service.uuid().await.map_err(|e| e.to_string())?;
@@ -120,6 +277,7 @@ async fn listen_once<F: Fn(VoiceKeyEvent)>(
         {
             match ch.uuid().await.map_err(|e| e.to_string())? {
                 ATVV_CHAR_TX => tx = Some(ch),
+                ATVV_CHAR_RX => rx = Some(ch),
                 ATVV_CHAR_CTL => ctl = Some(ch),
                 _ => {}
             }
@@ -128,20 +286,32 @@ async fn listen_once<F: Fn(VoiceKeyEvent)>(
     let tx = tx.ok_or("ATVV TX characteristic missing")?;
     let ctl = ctl.ok_or("ATVV CTL characteristic missing")?;
 
+    // Subscribe before GET_CAPS: the remote answers GET_CAPS immediately, and
+    // the voice worker needs GET_CAPS_RESP to learn the negotiated codec/frame.
+    let mut events = CharStream::subscribe(&ctl, "control").await?;
+    let mut audio_events = match audio {
+        Some(_) => match rx {
+            Some(ch) => match CharStream::subscribe(&ch, "audio").await {
+                Ok(stream) => Some(stream),
+                Err(e) => {
+                    tracing::warn!("ATVV bridge: subscribe RX audio channel failed: {e}");
+                    None
+                }
+            },
+            None => {
+                tracing::warn!("ATVV bridge: RX audio characteristic missing");
+                None
+            }
+        },
+        None => None,
+    };
+
     // Announce ATVV support; without the handshake some firmware revisions
     // never emit START_SEARCH on the control channel.
-    if let Err(e) = tx
-        .write_ext(&GET_CAPS, &CharacteristicWriteRequest::default())
-        .await
-    {
+    if let Err(e) = tx.write_ext(&GET_CAPS, &write_command()).await {
         tracing::warn!("ATVV bridge: GET_CAPS handshake failed: {e}");
     }
 
-    let events = ctl
-        .notify()
-        .await
-        .map_err(|e| format!("subscribe ATVV control channel: {e}"))?;
-    let mut events = Box::pin(events);
     // The notify stream silently survives BLE disconnects, so watch the
     // device properties to notice the link dropping and re-handshake.
     let link = device
@@ -152,6 +322,7 @@ async fn listen_once<F: Fn(VoiceKeyEvent)>(
     *sessions += 1;
     let session_id = *sessions;
     let attached_at = Instant::now();
+    let mut rx_packets = 0u32;
     tracing::info!("ATVV voice bridge attached (session #{session_id})");
     loop {
         if stop.load(Ordering::Relaxed) {
@@ -161,8 +332,45 @@ async fn listen_once<F: Fn(VoiceKeyEvent)>(
             item = events.next() => {
                 match item {
                     Some(data) => {
-                        if let Some(event) = parse_ctl_event(&data) {
+                        if let Some(parsed) = parse_caps_resp(&data) {
+                            tracing::info!(
+                                version = format_args!("{:#06x}", parsed.version),
+                                codecs = parsed.codecs,
+                                frame_len = parsed.frame_len,
+                                "ATVV capabilities negotiated"
+                            );
+                            *caps = Some(parsed);
+                            if let Some(sink) = audio {
+                                sink(AudioEvent::Caps {
+                                    version: parsed.version,
+                                    codecs: parsed.codecs,
+                                    frame_len: parsed.frame_len,
+                                    notify_len: parsed.notify_len,
+                                });
+                            }
+                        } else if let Some(event) = parse_ctl_event(&data) {
+                            if let Some(v04) = caps.filter(|c| !c.is_v10()) {
+                                let cmd: &[u8] = match event {
+                                    VoiceKeyEvent::Pressed => &mic_open_command(&v04),
+                                    VoiceKeyEvent::Released => &AUDIO_STOP,
+                                };
+                                if let Err(e) = tx.write_ext(cmd, &write_command()).await {
+                                    tracing::warn!("ATVV bridge: v0.4 mic handshake write failed: {e}");
+                                }
+                            }
                             emit(event);
+                        } else if data.first() == Some(&0x04) {
+                            tracing::debug!(?data, "ATVV AUDIO_START");
+                            if let Some(sink) = audio {
+                                sink(AudioEvent::SessionStart);
+                            }
+                        } else if let Some((seq, predictor, step_index)) = parse_audio_sync(&data) {
+                            tracing::debug!(seq, predictor, step_index, "ATVV AUDIO_SYNC");
+                            if let Some(sink) = audio {
+                                sink(AudioEvent::Sync { seq, predictor, step_index });
+                            }
+                        } else {
+                            tracing::debug!(?data, "ATVV unhandled control packet");
                         }
                     }
                     None => {
@@ -171,6 +379,35 @@ async fn listen_once<F: Fn(VoiceKeyEvent)>(
                             attached_at.elapsed().as_secs_f64()
                         );
                         return Err("control channel closed".to_string());
+                    }
+                }
+            }
+            packet = async {
+                match &mut audio_events {
+                    Some(stream) => stream.next().await,
+                    None => std::future::pending::<Option<Vec<u8>>>().await,
+                }
+            } => {
+                match packet {
+                    Some(data) => {
+                        rx_packets += 1;
+                        if rx_packets <= 4 {
+                            tracing::debug!(
+                                len = data.len(),
+                                head = ?data.iter().take(8).collect::<Vec<_>>(),
+                                "ATVV RX packet"
+                            );
+                        }
+                        if let Some(sink) = audio {
+                            sink(AudioEvent::Packet(data));
+                        }
+                    }
+                    None => {
+                        tracing::warn!(
+                            "ATVV voice bridge audio channel closed: session #{session_id} lasted {:.1}s",
+                            attached_at.elapsed().as_secs_f64()
+                        );
+                        return Err("audio channel closed".to_string());
                     }
                 }
             }

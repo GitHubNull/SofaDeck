@@ -1,8 +1,8 @@
 use std::fs;
 
 use sofadec_core::{
-    Action, AppProfile, AppProfilesDoc, ButtonBindings, ButtonId, ButtonTrigger, ConfigStore,
-    KeyBindingsDoc, Router,
+    Action, AppProfile, AppProfilesDoc, ButtonBindings, ButtonId, ButtonTrigger, ConfigError,
+    ConfigStore, KeyBindingsDoc, Router,
 };
 use sofadec_platform::{OutKey, WindowIdentity};
 
@@ -241,4 +241,53 @@ fn app_profile_sparse_overlay_inherits_overrides_and_clears() {
         router.action_for(ButtonId::Home, ButtonTrigger::SingleClick),
         Some(Action::ShowDesktop)
     );
+}
+
+#[test]
+fn settings_defaults_are_written_on_first_load() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = ConfigStore::new(dir.path().to_path_buf());
+    let settings = store.load_settings().unwrap();
+    assert_eq!(settings.schema_version, 1);
+    assert!(settings.tray.enabled);
+    assert!(settings.tray.close_to_tray);
+    assert!(!settings.autolaunch.enabled);
+    assert!(!settings.voice_capture.enabled);
+    assert_eq!(settings.voice_capture.max_duration_secs, 60);
+    assert!(store.settings_path().exists());
+}
+
+#[test]
+fn settings_roundtrip_and_partial_yaml_uses_defaults() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = ConfigStore::new(dir.path().to_path_buf());
+    let mut settings = store.load_settings().unwrap();
+    settings.voice_capture.enabled = true;
+    settings.voice_capture.output_dir = Some(dir.path().join("recs"));
+    store.save_settings(&settings).unwrap();
+    assert_eq!(store.load_settings().unwrap(), settings);
+
+    std::fs::write(
+        store.settings_path(),
+        "schema_version: 1\ntray:\n  enabled: false\n",
+    )
+    .unwrap();
+    let partial = store.load_settings().unwrap();
+    assert!(!partial.tray.enabled);
+    assert!(partial.tray.close_to_tray);
+    assert!(!partial.voice_capture.enabled);
+}
+
+#[test]
+fn settings_rejects_future_schema_and_malformed_yaml() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = ConfigStore::new(dir.path().to_path_buf());
+    std::fs::write(store.settings_path(), "schema_version: 2\n").unwrap();
+    assert!(matches!(
+        store.load_settings(),
+        Err(ConfigError::UnsupportedVersion(2))
+    ));
+
+    std::fs::write(store.settings_path(), "tray: [not, a, map]").unwrap();
+    assert!(matches!(store.load_settings(), Err(ConfigError::Parse(_))));
 }

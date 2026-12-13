@@ -9,6 +9,7 @@ use thiserror::Error;
 use crate::atomic::{AtomicWriteError, atomic_write};
 use crate::button::ButtonId;
 use crate::profile::{AppProfilesDoc, KeyBindingsDoc};
+use crate::settings::{SETTINGS_SCHEMA_VERSION, SettingsDoc};
 
 #[derive(Debug, Error)]
 pub enum ConfigError {
@@ -53,6 +54,30 @@ impl ConfigStore {
 
     pub fn keycodes_path(&self) -> PathBuf {
         self.root.join("keycodes.yaml")
+    }
+
+    pub fn settings_path(&self) -> PathBuf {
+        self.root.join("settings.yaml")
+    }
+
+    pub fn load_settings(&self) -> Result<SettingsDoc, ConfigError> {
+        let path = self.settings_path();
+        if !path.exists() {
+            let doc = SettingsDoc::with_current_version();
+            self.save_settings(&doc)?;
+            return Ok(doc);
+        }
+        let raw = fs::read_to_string(&path)?;
+        let mut doc: SettingsDoc = serde_yaml::from_str(&raw)?;
+        if doc.schema_version > SETTINGS_SCHEMA_VERSION {
+            return Err(ConfigError::UnsupportedVersion(doc.schema_version));
+        }
+        doc.schema_version = SETTINGS_SCHEMA_VERSION;
+        Ok(doc)
+    }
+
+    pub fn save_settings(&self, doc: &SettingsDoc) -> Result<(), ConfigError> {
+        write_yaml_atomic(&self.settings_path(), doc)
     }
 
     pub fn load_keycode_overrides(&self) -> BTreeMap<u16, ButtonId> {

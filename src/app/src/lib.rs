@@ -1,5 +1,6 @@
 pub mod app;
 pub mod pages;
+mod runtime;
 
 use std::borrow::Cow;
 
@@ -32,7 +33,8 @@ impl AssetSource for AppAssets {
 }
 
 pub fn run() {
-    application().with_assets(AppAssets).run(|cx| {
+    let start_minimized = std::env::args().any(|arg| arg == "--minimized");
+    application().with_assets(AppAssets).run(move |cx| {
         gpui_kit::init(cx);
         let bounds: Bounds<gpui_kit::Pixels> = Bounds::centered(None, size(px(980.), px(680.)), cx);
         let options = WindowOptions {
@@ -47,8 +49,14 @@ pub fn run() {
             }),
             ..Default::default()
         };
-        gpui_kit::open_window(options, cx, |window, cx| {
-            cx.new(|cx| DeckApp::new(window, cx))
+        gpui_kit::open_window(options, cx, move |window, cx| {
+            let view = cx.new(|cx| DeckApp::new_with_options(window, cx, start_minimized));
+            let weak = view.downgrade();
+            window.on_window_should_close(cx, move |window, cx| {
+                weak.update(cx, |this, cx| this.handle_close_request(window, cx))
+                    .unwrap_or(true)
+            });
+            view
         })
         .detach_and_log_err(cx);
     });

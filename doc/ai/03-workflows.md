@@ -8,7 +8,7 @@
 2. **查现状**：先读目标模块源码（不要凭记忆猜 API，尤其是 `gpui-kit 0.13` 与 `evdev 0.13`）。
    - 查阅 `gpui-kit` 本地源码：`$CARGO_HOME/registry/src/*/gpui-kit-0.13.0/src/` 与 `gpui-component-0.13.0/src/`。
    - 查阅参考实现：只读查看 `tmp/ref/MoteDeck`，**绝不写入**。
-3. **守边界**：确认改动属于 v1 范围；v2（语音、托盘、自启、Windows/macOS 后端）只留 trait 不实现。
+3. **守边界**：确认改动属于 v2 范围；语音识别/文字输入与 Windows/macOS 后端不要提前实现。
 4. **小步验证**：改纯逻辑先跑对应 `test/tests/*.rs`，改 UI 先跑无头测试再目视检查。
 
 ## 2. SOP A：新增或修改 `Action` 动作类型
@@ -38,7 +38,7 @@
 
 ## 4. SOP C：修改或新增配置字段
 
-1. 修改 `src/core/src/mapping.rs` 或 `profile.rs`：
+1. 修改 `src/core/src/mapping.rs`、`profile.rs` 或 `settings.rs`：
    - 新增字段必须加 `#[serde(default)]`，保证旧版本 YAML 能无缝加载。
    - 若涉及布局覆盖，检查 `overlaid_with` 是否保持三态语义（`None` 继承、`Disabled` 清除、有效值覆盖）。
 2. 检查 `ConfigStore` 的版本检查逻辑：`schema_version > 1` 必须继续返回 `UnsupportedVersion`。
@@ -82,6 +82,8 @@ cargo build -p sofadec-app -p sofadec-cli
 | 前台窗口匹配 / 布局覆盖 | `doc/usage/04-app-profiles.md`、`doc/dev/02-architecture.md` |
 | GPUI 页面 / 组件 / 测试方式 | `doc/dev/05-ui.md` |
 | 键码表 / `OutKey` / 调试 CLI | `doc/dev/06-keycodes.md`、`README.md` |
+| 语音采集 / ADPCM / ATVV RX | `doc/usage/05-voice-capture.md`、`doc/dev/07-voice-pipeline.md` |
+| 系统托盘 / 开机自启 / `settings.yaml` | `doc/usage/06-tray-and-autostart.md`、`doc/dev/08-tray-and-autostart.md` |
 | 架构分层 / 设计不变量 / 目录规范 | `AGENTS.md`、`doc/ai/01-context.md`、`doc/ai/02-module-map.md` |
 
 上一篇：[AI 02 模块地图与 API 索引](02-module-map.md) · 返回：[README](../../README.md)

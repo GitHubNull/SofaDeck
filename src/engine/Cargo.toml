@@ -1,6 +1,6 @@
 [package]
 name = "sofadec-engine"
-version = "0.2.0"
+version = "0.3.0"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -10,5 +10,6 @@ sofadec-core = { workspace = true }
 sofadec-platform = { workspace = true }
 sofadec-platform-linux = { workspace = true }
 async-channel = { workspace = true }
+directories = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }

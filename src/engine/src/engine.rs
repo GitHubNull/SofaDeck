@@ -8,17 +8,21 @@ use std::time::Instant;
 use async_channel::Sender;
 use sofadec_core::{
     AppProfilesDoc, ButtonId, ConfigStore, GestureEffect, GestureEngine, KeyBindingsDoc, Router,
+    SettingsDoc,
 };
 use sofadec_platform::{
     ActiveWindowTracker, DeviceIdentity, InputInjector, InputSource, KeyState, PlatformError,
-    RawKeyEvent, WindowIdentity,
+    RawKeyEvent, VoiceCapture, VoiceCaptureEvent, WindowIdentity,
 };
-use sofadec_platform_linux::atvv::{self, VoiceKeyEvent};
+use sofadec_platform_linux::EvdevSource;
+use sofadec_platform_linux::atvv::VoiceKeyEvent;
+use sofadec_platform_linux::voice::{CaptureHandle, WorkerMsg};
 use sofadec_platform_linux::{
-    EvdevSource, KeycodeTable, UinputSink, X11WindowTracker, find_remote_nodes, watch_input_nodes,
+    KeycodeTable, UinputSink, X11WindowTracker, find_remote_nodes, watch_input_nodes,
 };
 
 use crate::executor::ActionExecutor;
+use crate::voice::start_voice_pipeline;
 
 const UDEV_ACL_RETRY_INTERVAL: std::time::Duration = std::time::Duration::from_millis(25);
 const UDEV_ACL_MAX_RETRIES: u32 = 20;
@@ -48,7 +52,8 @@ pub enum EngineEvent {
     DeviceLost(String),
     ProfileSwitched { name: Option<String> },
     WindowChanged(Option<WindowIdentity>),
-    ActionExecuted { label: String },
+    ActionExecuted { button: ButtonId, label: String },
+    VoiceCapture(VoiceCaptureEvent),
     Error(String),
     Ready,
 }
@@ -61,6 +66,7 @@ pub enum EngineCommand {
         bindings: KeyBindingsDoc,
         profiles: AppProfilesDoc,
     },
+    UpdateSettings(SettingsDoc),
     Shutdown,
 }
 
@@ -101,6 +107,7 @@ enum InternalEvent {
     DeviceGone(PathBuf),
     WindowChanged(Option<WindowIdentity>),
     Voice(VoiceKeyEvent),
+    VoiceCapture(VoiceCaptureEvent),
 }
 
 pub struct Engine {
@@ -116,6 +123,7 @@ pub struct Engine {
     stop_flag: Arc<AtomicBool>,
     open_paths: HashMap<PathBuf, u64>,
     next_device_id: u64,
+    voice_capture: Option<CaptureHandle>,
 }
 
 impl Engine {
@@ -142,6 +150,7 @@ impl Engine {
             stop_flag: Arc::new(AtomicBool::new(false)),
             open_paths: HashMap::new(),
             next_device_id: 0,
+            voice_capture: None,
         }
     }
 
@@ -172,19 +181,19 @@ impl Engine {
                         let res = self.executor.execute_trigger(&action);
                         if res.is_ok() {
                             tracing::debug!("action executed: {label}");
-                            self.emit(EngineEvent::ActionExecuted { label });
+                            self.emit(EngineEvent::ActionExecuted { button, label });
                         }
                         res
                     } else {
                         Ok(())
                     }
                 }
-                GestureEffect::HoldStart(_, action) => {
+                GestureEffect::HoldStart(button, action) => {
                     let label = action.label();
                     let res = self.executor.hold_start(&action);
                     if res.is_ok() {
                         tracing::debug!("action executed: {label}");
-                        self.emit(EngineEvent::ActionExecuted { label });
+                        self.emit(EngineEvent::ActionExecuted { button, label });
                     }
                     res
                 }
@@ -212,7 +221,17 @@ impl Engine {
             Ok(profiles) => *self.router.profiles_mut() = profiles,
             Err(e) => self.report_error(format!("读取布局配置失败: {e}")),
         }
+        match self.store.load_settings() {
+            Ok(settings) => self.apply_settings(settings),
+            Err(e) => self.report_error(format!("读取通用设置失败: {e}")),
+        }
         self.emit_profile();
+    }
+
+    fn apply_settings(&self, settings: SettingsDoc) {
+        if let Some(voice) = &self.voice_capture {
+            voice.update_config(&settings.voice_capture);
+        }
     }
 
     fn rescan_devices(&mut self) {
@@ -273,12 +292,20 @@ impl Engine {
             .ok();
     }
 
-    fn start_watchers(&self) {
+    fn start_watchers(&mut self) {
         let stop = self.stop_flag.clone();
         let tx = self.internal_tx.clone();
-        atvv::spawn_voice_bridge(stop, move |event| {
-            let _ = tx.send(InternalEvent::Voice(event));
-        });
+        let voice_tx = self.internal_tx.clone();
+        self.voice_capture = start_voice_pipeline(
+            &self.store,
+            stop,
+            move |event| {
+                let _ = tx.send(InternalEvent::Voice(event));
+            },
+            move |event| {
+                let _ = voice_tx.send(InternalEvent::VoiceCapture(event));
+            },
+        );
 
         let stop = self.stop_flag.clone();
         let tx = self.internal_tx.clone();
@@ -356,6 +383,7 @@ impl Engine {
                         if event.state == KeyState::Pressed && !self.router.has_any_binding(button)
                         {
                             self.emit(EngineEvent::ActionExecuted {
+                                button,
                                 label: format!("{}（未绑定）", button.label()),
                             });
                         }
@@ -386,6 +414,7 @@ impl Engine {
                         && !self.router.has_any_binding(ButtonId::Mic)
                     {
                         self.emit(EngineEvent::ActionExecuted {
+                            button: ButtonId::Mic,
                             label: format!("{}（未绑定）", ButtonId::Mic.label()),
                         });
                     }
@@ -394,9 +423,17 @@ impl Engine {
                         VoiceKeyEvent::Pressed => {
                             self.gesture.press(ButtonId::Mic, &self.router, now)
                         }
-                        VoiceKeyEvent::Released => self.gesture.release(ButtonId::Mic, now),
+                        VoiceKeyEvent::Released => {
+                            if let Some(voice) = &self.voice_capture {
+                                let _ = voice.sender().send(WorkerMsg::EndOfSpeech);
+                            }
+                            self.gesture.release(ButtonId::Mic, now)
+                        }
                     };
                     self.apply_effects(effects);
+                }
+                Some(InternalEvent::VoiceCapture(event)) => {
+                    self.emit(EngineEvent::VoiceCapture(event));
                 }
                 Some(InternalEvent::WindowChanged(win)) => {
                     self.emit(EngineEvent::WindowChanged(win.clone()));
@@ -420,9 +457,13 @@ impl Engine {
                         *self.router.profiles_mut() = profiles;
                         self.emit_profile();
                     }
+                    EngineCommand::UpdateSettings(settings) => self.apply_settings(settings),
                     EngineCommand::Shutdown => {
                         self.release_all();
                         self.stop_flag.store(true, Ordering::Relaxed);
+                        if let Some(voice) = &self.voice_capture {
+                            voice.shutdown();
+                        }
                         break 'outer;
                     }
                 }

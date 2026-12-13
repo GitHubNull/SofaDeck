@@ -60,7 +60,7 @@ impl ButtonId {
             ButtonId::VolumeMute => "静音",
             ButtonId::Home => "主页",
             ButtonId::Menu => "菜单",
-            ButtonId::Tv => "TV / 直播",
+            ButtonId::Tv => "TV / 输入源",
             ButtonId::Youtube => "YouTube",
             ButtonId::Netflix => "Netflix",
             ButtonId::InputSwitch => "输入源",

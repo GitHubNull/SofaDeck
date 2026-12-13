@@ -1,0 +1,205 @@
+use async_channel::Sender;
+use gpui_kit::*;
+use sofadec_core::SettingsDoc;
+use sofadec_engine::EngineEvent;
+use sofadec_platform::{AutoLaunch, TrayCommand, TrayIcon, VoiceCaptureEvent};
+use sofadec_platform_linux::autostart::XdgAutoLaunch;
+use sofadec_platform_linux::tray::spawn_tray_icon;
+
+use crate::app::DeckApp;
+
+pub(crate) fn init_autolaunch() -> Option<XdgAutoLaunch> {
+    match XdgAutoLaunch::for_current_exe() {
+        Ok(al) => Some(al),
+        Err(e) => {
+            tracing::warn!("autolaunch unavailable: {e}");
+            None
+        }
+    }
+}
+
+pub(crate) fn reconcile_autolaunch(settings: &mut SettingsDoc, autolaunch: Option<&XdgAutoLaunch>) {
+    if let Some(al) = autolaunch {
+        let actual = al.is_enabled();
+        if settings.autolaunch.enabled != actual {
+            settings.autolaunch.enabled = actual;
+        }
+    }
+}
+
+pub(crate) fn spawn_tray(
+    window_handle: AnyWindowHandle,
+    cx: &mut Context<DeckApp>,
+) -> Option<Box<dyn TrayIcon>> {
+    let (tx, rx): (Sender<TrayCommand>, _) = async_channel::bounded(16);
+    match spawn_tray_icon(move |cmd| {
+        let _ = tx.try_send(cmd);
+    }) {
+        Ok(tray) => {
+            cx.spawn(async move |this, cx| {
+                while let Ok(cmd) = rx.recv().await {
+                    let alive = this.update(cx, |this, cx| match cmd {
+                        TrayCommand::ShowWindow => {
+                            let _ = window_handle.update(cx, |_, window, _| {
+                                window.activate_window();
+                            });
+                            cx.activate(true);
+                        }
+                        TrayCommand::Quit => {
+                            this.shutdown_background();
+                            cx.quit();
+                        }
+                    });
+                    if alive.is_err() {
+                        break;
+                    }
+                }
+            })
+            .detach();
+            Some(tray)
+        }
+        Err(e) => {
+            tracing::warn!("system tray unavailable: {e}");
+            None
+        }
+    }
+}
+
+impl DeckApp {
+    #[doc(hidden)]
+    pub fn on_engine_event(&mut self, ev: EngineEvent) {
+        match ev {
+            EngineEvent::DeviceConnected(id) => {
+                if !self.devices.iter().any(|d| d.path == id.path) {
+                    self.devices.push(id);
+                }
+                self.errors.retain(|e| !e.contains("无权访问"));
+            }
+            EngineEvent::DeviceLost(path) => {
+                self.devices.retain(|d| d.path != path);
+            }
+            EngineEvent::ProfileSwitched { name } => {
+                self.active_profile = name;
+            }
+            EngineEvent::WindowChanged(win) => {
+                self.set_current_window(win);
+            }
+            EngineEvent::ActionExecuted { button, label } => {
+                self.selected_button = button;
+                self.last_action = Some(label);
+            }
+            EngineEvent::VoiceCapture(event) => match event {
+                VoiceCaptureEvent::Started => {
+                    self.recording_active = true;
+                }
+                VoiceCaptureEvent::Saved { path, duration_ms } => {
+                    self.recording_active = false;
+                    self.last_recording = Some(format!(
+                        "{}（{:.1} 秒）",
+                        path.display(),
+                        duration_ms as f64 / 1000.0
+                    ));
+                }
+                VoiceCaptureEvent::Discarded { reason } => {
+                    self.recording_active = false;
+                    self.errors.push(format!("语音录制未保存: {reason}"));
+                }
+            },
+            EngineEvent::Error(msg) => {
+                if !self.errors.contains(&msg) {
+                    self.errors.push(msg);
+                }
+            }
+            EngineEvent::Ready => {
+                self.engine_ready = true;
+                self.errors.clear();
+            }
+        }
+    }
+
+    pub fn set_tray_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        self.settings.tray.enabled = enabled;
+        if !enabled {
+            if let Some(tray) = self.tray.take() {
+                tray.shutdown();
+            }
+        } else if self.tray.is_none()
+            && let Some(handle) = self.window_handle
+        {
+            self.tray = spawn_tray(handle, cx);
+        }
+        self.persist_settings(cx);
+    }
+
+    pub fn set_close_to_tray(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        self.settings.tray.close_to_tray = enabled;
+        self.persist_settings(cx);
+    }
+
+    pub fn set_autolaunch_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if let Some(al) = &self.autolaunch {
+            let res = if enabled { al.enable() } else { al.disable() };
+            if let Err(e) = res {
+                self.errors.push(format!("设置开机自启失败: {e}"));
+                self.settings.autolaunch.enabled = al.is_enabled();
+                self.persist_settings(cx);
+                return;
+            }
+        }
+        self.settings.autolaunch.enabled = enabled;
+        self.persist_settings(cx);
+    }
+
+    pub fn set_voice_capture_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        self.settings.voice_capture.enabled = enabled;
+        if let Some(engine) = &self.engine {
+            let _ = engine
+                .commands
+                .send(sofadec_engine::EngineCommand::UpdateSettings(
+                    self.settings.clone(),
+                ));
+        }
+        self.persist_settings(cx);
+    }
+
+    pub fn recording_dir(&self) -> std::path::PathBuf {
+        if let Some(dir) = &self.settings.voice_capture.output_dir {
+            return dir.clone();
+        }
+        directories::ProjectDirs::from("io", "sofadec", "sofadec")
+            .map(|d| d.data_dir().join("recordings"))
+            .unwrap_or_else(|| std::path::PathBuf::from("recordings"))
+    }
+
+    pub fn handle_close_request(&mut self, window: &mut Window, _cx: &mut Context<Self>) -> bool {
+        if !self.quitting
+            && self.settings.tray.enabled
+            && self.settings.tray.close_to_tray
+            && self.tray.is_some()
+        {
+            window.minimize_window();
+            return false;
+        }
+        self.shutdown_background();
+        true
+    }
+
+    pub fn shutdown_background(&mut self) {
+        self.quitting = true;
+        if let Some(engine) = self.engine.take() {
+            engine.shutdown();
+        }
+        if let Some(tray) = self.tray.take() {
+            tray.shutdown();
+        }
+    }
+
+    fn persist_settings(&mut self, cx: &mut Context<Self>) {
+        if let Some(store) = &self.store
+            && let Err(e) = store.save_settings(&self.settings)
+        {
+            self.errors.push(format!("保存通用设置失败: {e}"));
+        }
+        cx.notify();
+    }
+}

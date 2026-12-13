@@ -1,11 +1,17 @@
 #[cfg(target_os = "linux")]
 pub mod atvv;
 #[cfg(target_os = "linux")]
+pub mod autostart;
+#[cfg(target_os = "linux")]
 mod evdev_source;
 #[cfg(target_os = "linux")]
 mod keycode_table;
 #[cfg(target_os = "linux")]
+pub mod tray;
+#[cfg(target_os = "linux")]
 mod uinput_sink;
+#[cfg(target_os = "linux")]
+pub mod voice;
 #[cfg(target_os = "linux")]
 mod x11_window;
 
@@ -13,6 +19,8 @@ mod x11_window;
 pub use evdev_source::{EvdevSource, find_remote_nodes, sysfs_remote_identity, watch_input_nodes};
 #[cfg(target_os = "linux")]
 pub use keycode_table::{KeycodeTable, MAX_X11_SAFE_EVDEV_CODE, out_key_code};
+#[cfg(target_os = "linux")]
+pub use tray::spawn_tray_icon;
 #[cfg(target_os = "linux")]
 pub use uinput_sink::UinputSink;
 #[cfg(target_os = "linux")]

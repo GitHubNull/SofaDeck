@@ -106,20 +106,22 @@ pub fn render(app: &DeckApp, cx: &mut Context<DeckApp>) -> impl IntoElement {
                 .flex()
                 .items_center()
                 .justify_between()
-                .child(div().text_xl().font_weight(FontWeight::BOLD).child("设备连接"))
+                .child(
+                    div()
+                        .text_xl()
+                        .font_weight(FontWeight::BOLD)
+                        .child("设备连接"),
+                )
                 .child(
                     div()
                         .flex()
                         .gap_2()
-                        .child(
-                            Button::new("rescan")
-                                .primary()
-                                .label("重新扫描")
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.reconnect();
-                                    cx.notify();
-                                })),
-                        )
+                        .child(Button::new("rescan").primary().label("重新扫描").on_click(
+                            cx.listener(|this, _, _, cx| {
+                                this.reconnect();
+                                cx.notify();
+                            }),
+                        ))
                         .child(
                             Button::new("reload-config")
                                 .outline()
@@ -142,17 +144,48 @@ pub fn render(app: &DeckApp, cx: &mut Context<DeckApp>) -> impl IntoElement {
                 .flex_col()
                 .gap_2()
                 .child(div().font_weight(FontWeight::SEMIBOLD).child("运行状态"))
-                .child(status_row("配置目录", app.store.as_ref().map(|s| s.root().display().to_string()).unwrap_or_default(), cx))
-                .child(status_row("前台窗口", app.current_window.as_ref().map(|w| format!("{} ({}) — {}", w.process, w.wm_class, w.title)).unwrap_or_else(|| "未知".into()), cx))
-                .child(status_row("最近动作", app.last_action.clone().unwrap_or_else(|| "暂无".into()), cx)),
+                .child(status_row(
+                    "配置目录",
+                    app.store
+                        .as_ref()
+                        .map(|s| s.root().display().to_string())
+                        .unwrap_or_default(),
+                    cx,
+                ))
+                .child(status_row(
+                    "前台窗口",
+                    app.current_window
+                        .as_ref()
+                        .map(|w| format!("{} ({}) — {}", w.process, w.wm_class, w.title))
+                        .unwrap_or_else(|| "未知".into()),
+                    cx,
+                ))
+                .child(status_row(
+                    "最近动作",
+                    app.last_action.clone().unwrap_or_else(|| "暂无".into()),
+                    cx,
+                ))
+                .child(status_row(
+                    "录音状态",
+                    if !app.settings.voice_capture.enabled {
+                        "未启用（可在设置页开启）".into()
+                    } else if app.recording_active {
+                        "正在录音…".into()
+                    } else {
+                        "待机（按住语音键说话）".into()
+                    },
+                    cx,
+                ))
+                .child(status_row(
+                    "最近录音",
+                    app.last_recording.clone().unwrap_or_else(|| "暂无".into()),
+                    cx,
+                )),
         )
         .child(errors_view)
-        .child(
-            div()
-                .text_xs()
-                .text_color(theme.muted_foreground)
-                .child("提示：v1 仅支持 X11 会话下的按键映射、手势与按应用布局；按住说话（ATVV 语音）将在 v2 提供。"),
-        )
+        .child(div().text_xs().text_color(theme.muted_foreground).child(
+            "提示：支持 X11 会话下的按键映射、手势与按应用布局；按住语音键录音请在“设置”页开启。",
+        ))
         .child(div().hidden().child(IconName::Check))
 }
 

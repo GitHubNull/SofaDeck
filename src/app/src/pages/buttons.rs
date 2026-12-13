@@ -19,16 +19,29 @@ pub fn render(
     let is_profile = matches!(app.scope, EditingScope::Profile(_));
     let effective = app.active_router().effective_bindings();
 
+    let accent = highlight_blue(cx);
+    let dpad_dir = match app.selected_button {
+        ButtonId::Up => Some(PadDir::Top),
+        ButtonId::Right => Some(PadDir::Right),
+        ButtonId::Down => Some(PadDir::Bottom),
+        ButtonId::Left => Some(PadDir::Left),
+        _ => None,
+    };
     // 146x146 inside px_2 (8px) + 1px body border puts the D-pad center at y = 1 + 8 + 73 = 82px,
     // concentric with the body's 82px top semicircle for a uniform 9px ring.
-    let dpad = div()
+    let mut dpad = div()
         .debug_selector(|| "remote-dpad".into())
+        .relative()
         .w(px(146.))
         .h(px(146.))
         .flex_shrink_0()
         .rounded_full()
         .border_1()
-        .border_color(theme.border)
+        .border_color(if dpad_dir.is_some() {
+            accent.opacity(0.65)
+        } else {
+            theme.border
+        })
         .bg(theme.background)
         .flex()
         .flex_col()
@@ -52,7 +65,7 @@ pub fn render(
                     div()
                         .text_sm()
                         .font_weight(FontWeight::BOLD)
-                        .text_color(theme.foreground)
+                        .text_color(key_glyph_color(app, ButtonId::Ok, cx))
                         .child("OK")
                         .into_any_element(),
                     KeySpec::circle(56.),
@@ -68,6 +81,16 @@ pub fn render(
                 .child(pad_zone(app, ButtonId::Down, "▼", PadDir::Bottom, cx))
                 .child(div().w(px(44.))),
         );
+    if let Some(dir) = dpad_dir {
+        dpad = dpad.shadow(vec![gpui_kit::BoxShadow {
+            color: accent.opacity(0.28),
+            offset: gpui_kit::point(px(0.), px(0.)),
+            blur_radius: px(10.),
+            spread_radius: px(1.),
+            inset: false,
+        }]);
+        dpad = dpad.child(dpad_highlight(dir, accent));
+    }
 
     let remote_body = div()
         .debug_selector(|| "remote-body".into())
@@ -94,7 +117,11 @@ pub fn render(
                 .child(remote_key(
                     app,
                     ButtonId::Back,
-                    lucide(Lucide::ArrowLeft, 20., theme.foreground),
+                    lucide(
+                        Lucide::ArrowLeft,
+                        20.,
+                        key_glyph_color(app, ButtonId::Back, cx),
+                    ),
                     KeySpec::circle(52.),
                     cx,
                 ))
@@ -116,14 +143,18 @@ pub fn render(
                 .child(remote_key(
                     app,
                     ButtonId::Home,
-                    lucide(Lucide::House, 20., theme.foreground),
+                    lucide(Lucide::House, 20., key_glyph_color(app, ButtonId::Home, cx)),
                     KeySpec::circle(52.),
                     cx,
                 ))
                 .child(remote_key(
                     app,
                     ButtonId::VolumeMute,
-                    lucide(Lucide::VolumeX, 20., theme.foreground),
+                    lucide(
+                        Lucide::VolumeX,
+                        20.,
+                        key_glyph_color(app, ButtonId::VolumeMute, cx),
+                    ),
                     KeySpec::circle(52.),
                     cx,
                 )),
@@ -143,7 +174,7 @@ pub fn render(
                         .line_height(px(11.))
                         .whitespace_nowrap()
                         .font_weight(FontWeight::EXTRA_BOLD)
-                        .text_color(theme.foreground)
+                        .text_color(key_glyph_color(app, ButtonId::Youtube, cx))
                         .child("YouTube")
                         .into_any_element(),
                     KeySpec::circle(52.),
@@ -158,7 +189,7 @@ pub fn render(
                         .line_height(px(11.))
                         .whitespace_nowrap()
                         .font_weight(FontWeight::EXTRA_BOLD)
-                        .text_color(theme.foreground)
+                        .text_color(key_glyph_color(app, ButtonId::Netflix, cx))
                         .child("NETFLIX")
                         .into_any_element(),
                     KeySpec::circle(52.),
@@ -175,7 +206,11 @@ pub fn render(
                 .child(remote_key(
                     app,
                     ButtonId::Power,
-                    lucide(Lucide::Power, 16., theme.foreground),
+                    lucide(
+                        Lucide::Power,
+                        16.,
+                        key_glyph_color(app, ButtonId::Power, cx),
+                    ),
                     KeySpec::circle(38.),
                     cx,
                 ))
@@ -195,8 +230,8 @@ pub fn render(
                 )
                 .child(remote_key(
                     app,
-                    ButtonId::InputSwitch,
-                    input_source_icon(16., theme.foreground),
+                    ButtonId::Tv,
+                    input_source_icon(16., key_glyph_color(app, ButtonId::Tv, cx)),
                     KeySpec::circle(38.),
                     cx,
                 )),
@@ -218,7 +253,7 @@ pub fn render(
             div()
                 .text_sm()
                 .font_weight(FontWeight::BOLD)
-                .text_color(theme.foreground)
+                .text_color(key_glyph_color(app, ButtonId::VolumeUp, cx))
                 .child("+")
                 .into_any_element(),
             KeySpec::rect(22., 36.),
@@ -231,7 +266,7 @@ pub fn render(
             div()
                 .text_sm()
                 .font_weight(FontWeight::BOLD)
-                .text_color(theme.foreground)
+                .text_color(key_glyph_color(app, ButtonId::VolumeDown, cx))
                 .child("−")
                 .into_any_element(),
             KeySpec::rect(22., 36.),
@@ -544,6 +579,45 @@ enum PadDir {
     Right,
 }
 
+fn highlight_blue(cx: &gpui_kit::App) -> gpui_kit::Hsla {
+    if cx.theme().is_dark() {
+        gpui_kit::rgb(0x60a5fa).into()
+    } else {
+        gpui_kit::rgb(0x2563eb).into()
+    }
+}
+
+fn key_glyph_color(app: &DeckApp, button: ButtonId, cx: &gpui_kit::App) -> gpui_kit::Hsla {
+    if app.selected_button == button {
+        highlight_blue(cx)
+    } else {
+        cx.theme().foreground
+    }
+}
+
+const DPAD_ARC_TOP_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 144 144"><path d="M72 72 L22.9 22.9 A69.5 69.5 0 0 1 121.1 22.9 Z" fill="currentColor" fill-opacity="0.14"/><path d="M22.9 22.9 A69.5 69.5 0 0 1 121.1 22.9" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round"/></svg>"#;
+const DPAD_ARC_RIGHT_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 144 144"><path d="M72 72 L121.1 22.9 A69.5 69.5 0 0 1 121.1 121.1 Z" fill="currentColor" fill-opacity="0.14"/><path d="M121.1 22.9 A69.5 69.5 0 0 1 121.1 121.1" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round"/></svg>"#;
+const DPAD_ARC_BOTTOM_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 144 144"><path d="M72 72 L121.1 121.1 A69.5 69.5 0 0 1 22.9 121.1 Z" fill="currentColor" fill-opacity="0.14"/><path d="M121.1 121.1 A69.5 69.5 0 0 1 22.9 121.1" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round"/></svg>"#;
+const DPAD_ARC_LEFT_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 144 144"><path d="M72 72 L22.9 121.1 A69.5 69.5 0 0 1 22.9 22.9 Z" fill="currentColor" fill-opacity="0.14"/><path d="M22.9 121.1 A69.5 69.5 0 0 1 22.9 22.9" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round"/></svg>"#;
+
+fn dpad_highlight(dir: PadDir, color: gpui_kit::Hsla) -> AnyElement {
+    let svg = match dir {
+        PadDir::Top => DPAD_ARC_TOP_SVG,
+        PadDir::Right => DPAD_ARC_RIGHT_SVG,
+        PadDir::Bottom => DPAD_ARC_BOTTOM_SVG,
+        PadDir::Left => DPAD_ARC_LEFT_SVG,
+    };
+    div()
+        .debug_selector(|| "remote-dpad-highlight".into())
+        .absolute()
+        .inset_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(Icon::default().data(svg).size(px(144.)).text_color(color))
+        .into_any_element()
+}
+
 fn lucide(name: Lucide, size: f32, color: gpui_kit::Hsla) -> AnyElement {
     Icon::new(name)
         .size(px(size))
@@ -633,12 +707,12 @@ fn pad_zone(
             FontWeight::SEMIBOLD
         })
         .text_color(if selected {
-            theme.primary
+            highlight_blue(cx)
         } else {
             theme.muted_foreground
         })
         .cursor_pointer()
-        .hover(|s| s.text_color(theme.primary))
+        .hover(|s| s.text_color(highlight_blue(cx)))
         .child(glyph)
         .on_click(cx.listener(move |this, _, _, cx| {
             this.selected_button = button;
@@ -668,8 +742,13 @@ fn remote_key(
 ) -> AnyElement {
     let theme = cx.theme();
     let selected = app.selected_button == button;
-    let base_bg: gpui_kit::Hsla = if selected {
-        theme.primary.opacity(0.2)
+    let accent = highlight_blue(cx);
+    let base_bg: gpui_kit::Hsla = if selected && spec.dark {
+        gpui_kit::rgb(0x1e3a8a).opacity(0.55).into()
+    } else if selected {
+        gpui_kit::rgb(0x3b82f6)
+            .opacity(if theme.is_dark() { 0.30 } else { 0.16 })
+            .into()
     } else if spec.dark {
         gpui_kit::rgb(0x202124).into()
     } else {
@@ -684,11 +763,7 @@ fn remote_key(
         .w(px(spec.w))
         .h(px(spec.h))
         .border_1()
-        .border_color(if selected {
-            theme.primary
-        } else {
-            theme.border
-        })
+        .border_color(if selected { accent } else { theme.border })
         .bg(base_bg)
         .flex()
         .items_center()
@@ -696,9 +771,9 @@ fn remote_key(
         .cursor_pointer()
         .hover(|s| {
             if selected {
-                s.border_color(theme.primary)
+                s.border_color(accent)
             } else {
-                s.border_color(theme.primary).bg(theme.list_hover)
+                s.border_color(accent).bg(theme.list_hover)
             }
         })
         .child(content)
@@ -706,6 +781,24 @@ fn remote_key(
             this.selected_button = button;
             cx.notify();
         }));
+    if selected {
+        el = el.shadow(vec![
+            gpui_kit::BoxShadow {
+                color: accent.opacity(0.45),
+                offset: gpui_kit::point(px(0.), px(0.)),
+                blur_radius: px(0.),
+                spread_radius: px(2.),
+                inset: false,
+            },
+            gpui_kit::BoxShadow {
+                color: accent.opacity(0.32),
+                offset: gpui_kit::point(px(0.), px(0.)),
+                blur_radius: px(10.),
+                spread_radius: px(1.),
+                inset: false,
+            },
+        ]);
+    }
     if spec.round {
         el = el.rounded_full();
     }

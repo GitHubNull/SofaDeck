@@ -1,5 +1,6 @@
 mod engine;
 mod executor;
+mod voice;
 
 #[doc(hidden)]
 pub use engine::retry_permission_denied;

@@ -176,7 +176,8 @@ fn cmd_run() -> anyhow::Result<()> {
                     "[window] active: {:?}",
                     win.map(|w| format!("{} ({})", w.process, w.wm_class))
                 ),
-                EngineEvent::ActionExecuted { label } => tracing::debug!("action: {label}"),
+                EngineEvent::ActionExecuted { label, .. } => tracing::debug!("action: {label}"),
+                EngineEvent::VoiceCapture(v) => println!("[voice] {v:?}"),
                 EngineEvent::Error(msg) => eprintln!("[error] {msg}"),
                 EngineEvent::Ready => tracing::info!("engine ready"),
             }

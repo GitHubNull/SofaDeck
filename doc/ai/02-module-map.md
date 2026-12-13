@@ -39,7 +39,9 @@ sofadec-cli (bin: sofadec)  sofadec-app (lib + bin: sofadec-app)
   - `InputSource`：`device_info(&self) -> &DeviceIdentity`、`next_event(&mut self) -> Result<RawKeyEvent, PlatformError>`。
   - `InputInjector`：`key`、`tap_combo(&[OutKey])`、`mouse_move(dx, dy)`、`mouse_button(btn, state)`、`scroll(dx, dy)`。
   - `ActiveWindowTracker`：`current() -> Option<WindowIdentity>`、`next_change(&mut self) -> Option<WindowIdentity>`。
-  - v2 预留：`VoiceCapture`、`TrayIcon`、`AutoLaunch`。
+  - `VoiceCapture`：`set_enabled(&self, bool)`、`shutdown(&self)`；事件 `VoiceCaptureEvent::{Started, Saved { path, duration_ms }, Discarded { reason }}`。
+  - `TrayIcon`：`set_tooltip(&self, &str)`、`shutdown(&self)`；命令 `TrayCommand::{ShowWindow, Quit}`。
+  - `AutoLaunch`：`is_enabled(&self) -> bool`、`enable()`、`disable()`。
 
 **修改影响面**：改动 `OutKey` 需同步更新 `platform-linux/keycode_table.rs::out_key_code` 与 `test/tests/executor.rs`。
 
@@ -68,14 +70,18 @@ sofadec-cli (bin: sofadec)  sofadec-app (lib + bin: sofadec-app)
   - `AppProfilesDoc { schema_version, profiles }`。
 - `router.rs`：
   - `Router::new(bindings, profiles)`、`set_window(Option<WindowIdentity>) -> bool`、`action_for(button, trigger) -> Option<Action>`、`effective_bindings() -> ButtonBindings`、`active_profile()`、`global_mut()`、`profiles_mut()`。
-- `atomic.rs` / `config.rs`：
+- `atomic.rs` / `config.rs` / `settings.rs`：
   - `atomic_write(path, bytes)`：同目录临时文件 + `sync_all` + `rename`。
-  - `ConfigStore::new(root)` / `user_default()`：`~/.config/sofadec/` 下的 `key_bindings.yaml`、`app_profiles.yaml`、`keycodes.yaml`（serde_yaml，不兼容旧 JSON）。
+  - `ConfigStore::new(root)` / `user_default()`：`~/.config/sofadec/` 下的 `key_bindings.yaml`、`app_profiles.yaml`、`keycodes.yaml`、`settings.yaml`（serde_yaml，不兼容旧 JSON）。
+  - `SettingsDoc { schema_version, tray, autolaunch, voice_capture }`：托盘/关窗最小化默认开启，语音录制默认关闭（`max_duration_secs = 60`）。
 
 ## 4. `src/platform-linux`（`sofadec-platform-linux`）
 
 - `evdev_source.rs`：`is_remote_device`、`sysfs_remote_identity(sysfs_root, path)`（免权限读取 `/sys/class/input/*/device/id/{vendor,product}` 识别无权限节点）、`find_remote_nodes() -> Result<Vec<_>, PlatformError>`（遍历 `/dev/input/event*`，遇遥控器 `EACCES` 返回 `PermissionDenied`）、`EvdevSource::open/release_grab`（`Drop` 自动 ungrab）、`watch_input_nodes(stop, on_change)`（监听 `CREATE | DELETE | ATTRIB | MOVE_*`，每批合并回调一次）。配套 udev 规则为 `script/61-sofadeck.rules`（必须早于 `73-seat-late.rules`）。
-- `atvv.rs`：语音键 ATVV 桥。`spawn_voice_bridge(stop, emit)`（常驻 `sofadec-atvv` 线程，current-thread tokio + `bluer`）、`parse_ctl_event(&[u8]) -> Option<VoiceKeyEvent>`（`0x08`→Pressed、`0x00`→Released，其余流量忽略）、`VoiceKeyEvent::{Pressed, Released}`。协议细节见 `doc/dev/06-keycodes.md` 第 7 节。
+- `atvv.rs`：语音键与音频 ATVV 桥。`spawn_voice_bridge(stop, emit, audio: Option<AudioSink>)`（常驻 `sofadec-atvv` 线程，current-thread tokio + `bluer`）、`parse_ctl_event(&[u8]) -> Option<VoiceKeyEvent>`（`0x08`→Pressed、`0x00|[0x00,0x02]`→Released）、`parse_caps_resp(&[u8]) -> Option<AtvvCaps>`（v1.0 优先，v0.x 回退补 `MIC_OPEN`/`MIC_CLOSE`）、`parse_audio_sync`；订阅经 `CharStream` 优先 `AcquireNotify`（EOF 空包视为断连），失败回退 `StartNotify`。协议细节见 `doc/dev/07-voice-pipeline.md`。
+- `voice/`（`mod.rs` / `reassemble.rs` / `adpcm.rs` / `dsp.rs` / `noise.rs` / `plosive.rs` / `deesser.rs` / `wav.rs`）：`spawn_capture_worker(cfg, default_output_dir, emit) -> CaptureHandle`（`sender() -> mpsc::Sender<WorkerMsg>`、`update_config(&VoiceCaptureSettings)`，实现 `VoiceCapture`）、`AudioEvent::{Caps, SessionStart, Sync, Packet}`、`WorkerMsg::{Audio, EndOfSpeech, UpdateConfig, Shutdown}`。v1.0 无头连续流跨帧解码（Sync 立即复位并丢弃残缺半帧），v0.4 134B 帧独立解码 257 样本；松手后 150ms 尾包排空 + 600ms RX 静默兜底收尾，空会话不落盘；落盘前经 `dsp::postprocess` 做 70Hz 去直流 + 85Hz 四阶高通（58Hz 哼声）、辅音存在感 EQ、220Hz 低架补厚度、自动响度均衡（连续语音防误门限）、句间降噪扩张、软限幅，再经 `noise.rs`（STFT Wiener 谱降噪，内置 radix-2 FFT）、`plosive.rs`（<65Hz 次低频 + 宽带过载双路径状态机闪避，前视线性相位分频）、`deesser.rs`（4.2kHz 互补分频动态去齿音）、`PeakLimiter`（24k 前视峰值限幅）与首尾淡化；`SOFADEC_DEBUG_RAW=1` 时把未处理原始 PCM 配对写入 `recordings/raw/` 供离线调参（`*::process_traced` 导出增益轨迹），`SOFADEC_NS_OFF=1` 关闭谱降噪做 A/B 对比。
+- `tray.rs`：`spawn_tray_icon(on_command) -> Result<Box<dyn TrayIcon>, PlatformError>`（`ksni 0.3.9` blocking SNI；无 watcher 时返回 `DisplayUnavailable`；`shutdown` 幂等 `handle.shutdown().wait()`）。
+- `autostart.rs`：`XdgAutoLaunch::for_current_exe()` / `new(dir, exec, args)`，实现 `AutoLaunch`，原子写 `sofadec.desktop`（`Exec="<exe>" --minimized`）。
 - `uinput_sink.rs`：`UinputSink::new()`（创建设备后休眠 150ms），实现 `InputInjector`。
 - `x11_window.rs`：`is_wayland_session()`、`read_active_window(conn, root)`、`X11WindowTracker::connect()`。
 - `keycode_table.rs`：`KeycodeTable::builtin()` / `with_overrides(&BTreeMap<u16, ButtonId>)`、`out_key_code(OutKey) -> u16`、`MAX_X11_SAFE_EVDEV_CODE = 247`（经 `lib.rs` 公共导出）。内置表含真机实测码（`18d1:9450`）：方向 103/105/106/108、OK=`KEY_SELECT`(353) 与 `KEY_ENTER`(28)、播放/暂停=`KEY_PLAYPAUSE`(164)、静音 113、音量 114/115、返回 158、主页 172、TV 377、语音=`KEY_SEARCH`(217)、YouTube=`0x24c`(588)、Netflix=`0x24d`(589)。
@@ -85,17 +91,18 @@ sofadec-cli (bin: sofadec)  sofadec-app (lib + bin: sofadec-app)
 - `engine.rs`：
   - `spawn_linux_engine(store: ConfigStore) -> Result<EngineHandle, PlatformError>`。
   - `EngineHandle { events: async_channel::Receiver<EngineEvent>, commands: mpsc::Sender<EngineCommand>, join }` + `shutdown(self)`。
-  - `EngineCommand::{Reload, Reconnect, UpdateConfig { bindings, profiles }, Shutdown}`。
-  - `EngineEvent::{DeviceConnected, DeviceLost, ProfileSwitched, WindowChanged, ActionExecuted, Error, Ready}`。
+  - `EngineCommand::{Reload, Reconnect, UpdateConfig { bindings, profiles }, UpdateSettings(SettingsDoc), Shutdown}`。
+  - `EngineEvent::{DeviceConnected, DeviceLost, ProfileSwitched, WindowChanged, ActionExecuted, VoiceCapture(VoiceCaptureEvent), Error, Ready}`。
   - `Engine::new(store, Box<dyn InputInjector>, cmd_rx, ev_tx)`：支持注入 Mock `InputInjector` 做集成测试。
   - `retry_permission_denied(stop, f)`（`#[doc(hidden)]`）：热插拔扫描遇到 `PermissionDenied` 时最多重试 20 次 × 25ms，等待 udev `uaccess` 写入 ACL。
   - **主循环要点**：
     - 等待 `internal_rx` 时使用 `recv_timeout(deadline)`，无 deadline 时使用 `recv_timeout(100ms)`，确保空闲时命令不饥饿。
     - `KeyState::Repeat`（内核自动重复）直接忽略（`Vec::new()`）：无次级手势的按键已由 OS autorepeat 处理，`MouseMove` 长按由 `GestureEngine` 自己按 50ms 重复。
     - 任何配置更新 / 重载 / 设备断开 / 关闭前都先调用 `release_all()`，释放所有按下的修饰键，防止卡键。
-    - `GestureEffect::Trigger` 与 `GestureEffect::HoldStart` 执行成功后都会发送 `EngineEvent::ActionExecuted { label }`（方向/音量等 Hold 类动作也会刷新 UI 的“最近动作”）。
+    - `GestureEffect::Trigger`、`GestureEffect::HoldStart` 以及未绑定物理键/语音键执行成功后都会发送 `EngineEvent::ActionExecuted { button, label }`；UI（`app/src/runtime.rs::on_engine_event`）据此将 `selected_button` 切到对应实体键并在示意图上高亮，同时刷新“最近动作”。
     - `ev_tx.try_send` 非阻塞发送，UI 卡顿时丢弃事件而不是阻塞输入线程。
-    - `InternalEvent::Voice(VoiceKeyEvent)`：ATVV 桥产生的语音键事件，按下/松开直接喂给 `gesture.press/release(ButtonId::Mic, ...)`，与 evdev 按键走同一手势管线。
+    - `InternalEvent::Voice(VoiceKeyEvent)`：ATVV 桥产生的语音键事件，按下/松开直接喂给 `gesture.press/release(ButtonId::Mic, ...)`，与 evdev 按键走同一手势管线；松开时同时向语音 worker 发送 `WorkerMsg::EndOfSpeech`。
+- `voice.rs`：`start_voice_pipeline` 组装 `CaptureHandle` 与 ATVV `AudioSink`，`default_recordings_dir` 解析默认录音目录（`~/.local/share/sofadec/recordings`）。
 - `executor.rs`：
   - `ActionExecutor<I: InputInjector>`：`execute_trigger(&Action)`、`hold_start(&Action)`、`hold_end(&Action)`。
   - `Composite` 步骤间 `thread::sleep(5ms)`；修饰键按下按 `Ctrl→Alt→Shift→Super` 排序，释放逆序。
@@ -106,10 +113,12 @@ sofadec-cli (bin: sofadec)  sofadec-app (lib + bin: sofadec-app)
 - `src/app/src/`：
   - `lib.rs::run()`：`application().with_assets(AppAssets)` + `gpui_kit::open_window`（内部已包裹 `base::Root`），窗口默认 980×680，最小 760×520。`AppAssets` 组合了 `Assets`（仅含 `gpui-kit-assets/default-icons.txt` 中的默认图标）与 `RemoteIcons`（`icon_assets!` 按需内嵌的扩展图标）；**UI 中使用默认清单之外的 `IconName` 时必须同步加入 `RemoteIcons`，否则运行时加载失败显示空白**（回归测试见 `test/tests/ui.rs::remote_diagram_icons_are_embedded_in_app_assets`）； 定制图标（如 ▣ 输入源箭头 `INPUT_SOURCE_SVG`）也可用 `Icon::default().data(bytes)` 直接内联渲染，无需注册资源路径。
   - `app.rs::DeckApp`：
-    - `new(window, cx)` → `with_store(window, cx, ConfigStore::user_default().ok(), true)`。
-    - `with_store(window, cx, store, start_engine)`：测试传 `start_engine = false`。
+    - `new(window, cx)` / `new_with_options(window, cx, start_minimized)` → `build(window, cx, ConfigStore::user_default().ok(), true, start_minimized)`。
+    - `with_store(window, cx, store, start_engine)`：测试传 `start_engine = false`（不启动真实托盘/自启/引擎）。
     - `commit(window, cx)`：原子保存两个 YAML + 发送 `UpdateConfig` + 刷新 scope 下拉框。
     - `set_current_window(win)`：忽略 `process == "sofadec-app"`，维护 `last_external_window` 供“用当前窗口新建”预填。
+  - `runtime.rs`：托盘启动与 `TrayCommand` 消费、关窗拦截（`handle_close_request`）、自启开关、语音开关与 `shutdown_background()`。
+  - `pages/settings.rs`：第 4 个业务页签（索引 3），托盘/关窗最小化/开机自启/语音录制四个 `Switch`。
   - `pages/buttons.rs`：`binding_key_id(button, trigger) -> u64`（`(button as u8 as u64) * 4 + trigger_ix`），`presets()`（`LazyLock<Vec<...>>`），动作编辑器对话框。
   - `pages/profiles.rs`：布局卡片列表、`open_profile_dialog`（`index == Some(usize::MAX)` 表示用当前外部窗口新建）。
 
@@ -123,7 +132,9 @@ sofadec-cli (bin: sofadec)  sofadec-app (lib + bin: sofadec-app)
 | `test/tests/hotplug.rs` | udev `uaccess` 授权竞态重试、重试上限与停止标志 |
 | `test/tests/keycodes.rs` | `/proc/bus/input/devices` 键位图解码与内置真机键码表契约 |
 | `test/tests/executor.rs` | Mock `InputInjector` 验证修饰键顺序、Hold 配对、Composite 步进 |
-| `test/tests/atvv.rs` | ATVV 控制通道字节 → 语音键事件映射（`0x08`/`0x00`，其余流量过滤） |
-| `test/tests/ui.rs` | 10 个无头 UI 测试（标签导航、外部窗口预填、Esc/取消关闭对话框、下拉选动作并点击保存落盘、布局与全局独立持久化、底部留白与机身比例、D-pad 同心圆环、YouTube/Netflix 圆形按键文字容纳、语音四点布局、图标资源内嵌） |
+| `test/tests/atvv.rs` | ATVV 控制通道字节 → 语音键事件映射、GET_CAPS_RESP 大端解析与非法帧拒绝 |
+| `test/tests/voice.rs` | IMA ADPCM 帧解码、20B 重组与重同步、WAV 原子落盘读回、worker 开关/动态配置/截断/空会话过滤 |
+| `test/tests/autostart.rs` | XDG autostart 桌面项生成、Exec 转义、启停幂等与 tempdir 隔离 |
+| `test/tests/ui.rs` | 12 个无头 UI 测试（标签导航、外部窗口预填、对话框取消/保存持久化、布局与全局独立持久化、机身几何、D-pad 同心圆、圆形文字容纳、语音四点、物理键示意图覆盖、设置页开关落盘、图标内嵌） |
 
 上一篇：[AI 01 项目上下文与硬性约束](01-context.md) · 下一篇：[AI 03 标准维护工作流](03-workflows.md)

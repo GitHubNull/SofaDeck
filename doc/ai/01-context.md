@@ -7,29 +7,29 @@
 - **目标**：用 Rust + `gpui-kit` 复刻 [MoteDeck](https://github.com/HZDavy/MoteDeck) 的功能，把 Google Chromecast Voice Remote 变成 PC 快捷键面板。
 - **参考仓库**：用户克隆在 `tmp/ref/MoteDeck`。仅用于核对功能行为（默认映射、手势时序、动作类型），**严禁修改或删除 `tmp/ref/` 下的任何文件**。
 - **实现原则**：功能对齐即可，**不照搬 Python 实现路径**。SofaDeck 采用 Rust 类型系统与 trait 抽象重新设计。
-- **当前里程碑（v1）**：仅支持本机 **Linux Mint（Cinnamon / X11 会话）**。
+- **当前里程碑（v2）**：支持本机 **Linux Mint（Cinnamon / X11 会话）**。
 - **已完成验证**：
-  - `cargo build --workspace`、`cargo test --workspace`（25 个测试）、`cargo clippy --workspace --all-targets` 全部通过。
-  - GUI 在 Linux Mint X11 下可正常启动并追踪前台窗口。
-  - 10 个 GPUI 无头 UI 测试（标签导航、遥控器选键、对话框打开/取消/保存持久化、布局覆盖持久化、机身几何与图标资源内嵌）全部通过。
-  - **真机硬件（2026-12-12）**：Chromecast Remote（MAC `47:54:51:1D:0F:F6`，`18d1:9450`，`/dev/input/event23`）已通过 BlueZ 配对连接，GUI 成功 `EVIOCGRAB` 独占捕获并创建 `SofaDeck Virtual Input`；修复了蓝牙 `uhid` 设备 udev 属性名（`id/vendor` vs `idVendor`）问题。按键注入端到端效果待用户按动遥控器最终确认。
+  - `cargo build --workspace`、`cargo test --workspace`、`cargo clippy --workspace --all-targets` 全部通过。
+  - GUI 在 Linux Mint X11 下可正常启动并追踪前台窗口；托盘基于 `ksni 0.3.9`（StatusNotifierItem）。
+  - 真机硬件 Chromecast Remote（MAC `47:54:51:1D:0F:F6`，`18d1:9450`）已完成按键捕获、ATVV 语音键桥接与 ▣=`KEY_TV(377)` 校准；v2 语音落 WAV、托盘与自启见最新 handover。
 
-## 2. v1 范围边界（严禁越界实现）
+## 2. v2 范围边界
 
-### v1 包含
+### 已交付（v1 + v2）
 
 1. 单击 / 双击（300ms）/ 长按（550ms）手势。
 2. 键盘组合键模拟、鼠标移动 / 点击 / 滚轮模拟、启动外部应用、组合动作（Composite）。
 3. 按前台应用（X11 `_NET_ACTIVE_WINDOW`）自动切换稀疏覆盖布局。
-4. 版本化 YAML 配置 + 原子写入 + Fail-closed 动作解析。
-5. 四页 GPUI 设置界面：设备 / 按键映射 / 应用布局 / 关于。
+4. 版本化 YAML 配置（`key_bindings.yaml`、`app_profiles.yaml`、`keycodes.yaml`、`settings.yaml`）+ 原子写入 + Fail-closed 动作解析。
+5. 五页 GPUI 设置界面：设备 / 按键映射 / 应用布局 / 设置 / 关于。
 6. CLI 调试工具：`scan` / `listen` / `learn` / `run` / `watch` / `inject-test` / `config-path`。
-7. 语音键经 ATVV GATT 通道触发（`sofadec-platform-linux/src/atvv.rs`，仅按键事件，不含语音音频）。
+7. 语音键经 ATVV GATT 通道触发（`atvv.rs`）。
+8. **ATVV 语音音频采集（v2）**：RX（`ab5e0003`）订阅 → 134B 帧重组与重同步 → IMA/DVI ADPCM 解码 → WAV 落盘（`src/platform-linux/src/voice/` + `src/engine/src/voice.rs`），默认关闭。
+9. **系统托盘与开机自启（v2）**：`ksni` SNI 托盘（关窗最小化/显示/退出）、`--minimized` 启动参数、XDG autostart desktop 文件（`autostart.rs`）。
 
-### v2+ 明确推迟（只保留 trait，不要提前实现）
+### 明确推迟（不要提前实现）
 
-- ATVV 语音音频采集（按住说话、ADPCM 解码）：仅保留 `sofadec_platform::VoiceCapture` 空标记 trait（按键事件已在 v1 支持，见上）。
-- 系统托盘、开机自启：仅保留 `TrayIcon`、`AutoLaunch` 空标记 trait。
+- ATVV 语音识别 / 语音转文字输入：当前仅采集解码落 WAV。
 - Windows / macOS 平台后端：仅保持 `sofadec-core` / `sofadec-platform` 跨平台纯净，**不要**创建空的 `platform-windows` 目录或引入 `#[cfg(windows)]` 死代码。
 
 ## 3. 硬性目录规范（用户强制要求）
@@ -39,7 +39,7 @@
 | `src/` | 所有源码 crate：`platform`、`core`、`platform-linux`、`engine`、`cli`、`app` | 禁止在仓库根目录新建 crate |
 | `test/` | 所有测试：`test/tests/*.rs`（crate 名 `sofadec-tests`） | 禁止在各 crate 内散落大型集成测试文件 |
 | `script/` | udev 规则、`install.sh` 等辅助脚本 | — |
-| `doc/` | `usage/`（01–04）、`dev/`（01–06）、`ai/`（01–03）按由简入繁编号；跨会话转交文档集中在 `ai/handover/` | 禁止随意新增未编号文档或将转交文档散放到其他目录 |
+| `doc/` | `usage/`（01–06）、`dev/`（01–08）、`ai/`（01–03）按由简入繁编号；跨会话转交文档集中在 `ai/handover/` | 禁止随意新增未编号文档或将转交文档散放到其他目录 |
 | `tmp/` | 截图、日志、一次性调试脚本 | `tmp/ref/MoteDeck` 严禁改动；`tmp/` 产物禁止提交 |
 | 根目录 | 仅 `README.md`、`AGENTS.md`、`LICENSE`、`DISCLAIMER.md` 及 Cargo/rust-toolchain/`.gitignore` 配置 | 禁止堆放临时文件 |
 
@@ -53,7 +53,7 @@
     ```
   - 注意：根 `Cargo.toml` 中 `[workspace.package] rust-version = "1.85"` 仅为元数据，实际编译必须使用 `1.100.1` 工具链。
 - **`gpui-kit = "=0.13.0"`**：精确锁定。升级前必须全量回归无头 UI 测试与真机目视检查。
-- **关键 crate**：`evdev 0.13`、`x11rb 0.13`、`inotify 0.11`、`async-channel 2`、`directories 6`、`serde 1`、`thiserror 2`。
+- **关键 crate**：`evdev 0.13`、`x11rb 0.13`、`inotify 0.11`、`async-channel 2`、`directories 6`、`serde 1`、`thiserror 2`、`ksni 0.3.9`、`hound 3.5`。
 
 ## 5. 五条不可破坏的设计不变量
 

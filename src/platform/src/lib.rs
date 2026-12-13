@@ -1,4 +1,5 @@
 use std::fmt;
+use std::path::PathBuf;
 use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
@@ -246,7 +247,31 @@ pub trait ActiveWindowTracker: Send {
     fn next_change(&mut self) -> Option<WindowIdentity>;
 }
 
-// Reserved v2 ports.
-pub trait VoiceCapture: Send {}
-pub trait TrayIcon: Send {}
-pub trait AutoLaunch: Send {}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VoiceCaptureEvent {
+    Started,
+    Saved { path: PathBuf, duration_ms: u64 },
+    Discarded { reason: String },
+}
+
+pub trait VoiceCapture: Send {
+    fn set_enabled(&self, enabled: bool);
+    fn shutdown(&self);
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrayCommand {
+    ShowWindow,
+    Quit,
+}
+
+pub trait TrayIcon: Send {
+    fn set_tooltip(&self, text: &str);
+    fn shutdown(&self);
+}
+
+pub trait AutoLaunch: Send {
+    fn is_enabled(&self) -> bool;
+    fn enable(&self) -> Result<(), PlatformError>;
+    fn disable(&self) -> Result<(), PlatformError>;
+}

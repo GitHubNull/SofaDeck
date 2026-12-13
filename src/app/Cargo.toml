@@ -1,6 +1,6 @@
 [package]
 name = "sofadec-app"
-version = "0.2.0"
+version = "0.3.0"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -15,6 +15,7 @@ sofadec-platform = { workspace = true }
 sofadec-platform-linux = { workspace = true }
 sofadec-engine = { workspace = true }
 async-channel = { workspace = true }
+directories = { workspace = true }
 gpui-kit = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }

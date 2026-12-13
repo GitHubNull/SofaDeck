@@ -6,6 +6,7 @@ pub mod gesture;
 pub mod mapping;
 pub mod profile;
 pub mod router;
+pub mod settings;
 
 pub use action::{Action, ActionError, MAX_COMPOSITE_STEPS};
 pub use button::{ButtonId, ButtonTrigger};
@@ -14,6 +15,9 @@ pub use gesture::{BindingLookup, GestureEffect, GestureEngine, GestureRecognizer
 pub use mapping::{ButtonBindings, SecondaryBindings};
 pub use profile::{AppProfile, AppProfilesDoc, KeyBindingsDoc};
 pub use router::Router;
+pub use settings::{
+    AutolaunchSettings, SETTINGS_SCHEMA_VERSION, SettingsDoc, TraySettings, VoiceCaptureSettings,
+};
 
 use button::ButtonTrigger as Trigger;
 

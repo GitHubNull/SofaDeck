@@ -2,6 +2,7 @@ use gpui_kit::{AppContext as _, Modifiers, TestAppContext, px, size};
 use sofadec_app::app::{DeckApp, EditingScope};
 use sofadec_app::pages::buttons::binding_key_id;
 use sofadec_core::{Action, AppProfile, ButtonId, ButtonTrigger, ConfigStore};
+use sofadec_engine::EngineEvent;
 use sofadec_platform::{OutKey, WindowIdentity};
 
 fn draw(cx: &mut gpui_kit::VisualTestContext) {
@@ -60,11 +61,82 @@ fn tab_navigation_and_remote_key_selection(cx: &mut TestAppContext) {
     click_selector(cx, "tab-profiles");
     assert_eq!(view.read_with(cx, |app, _| app.tab), 2);
 
-    click_selector(cx, "tab-about");
+    click_selector(cx, "tab-settings");
     assert_eq!(view.read_with(cx, |app, _| app.tab), 3);
+
+    click_selector(cx, "tab-about");
+    assert_eq!(view.read_with(cx, |app, _| app.tab), 4);
 
     click_selector(cx, "tab-device");
     assert_eq!(view.read_with(cx, |app, _| app.tab), 0);
+}
+
+#[gpui_kit::test]
+fn physical_action_event_selects_and_highlights_remote_key(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let store = ConfigStore::new(dir.path().to_path_buf());
+    let (view, cx) = init_window(cx, store);
+
+    click_selector(cx, "tab-buttons");
+    click_selector(cx, "remote-key-VolumeUp");
+    assert_eq!(
+        view.read_with(cx, |app, _| app.selected_button),
+        ButtonId::VolumeUp
+    );
+
+    view.update(cx, |app, cx| {
+        app.on_engine_event(EngineEvent::ActionExecuted {
+            button: ButtonId::Tv,
+            label: "切换应用".into(),
+        });
+        cx.notify();
+    });
+    draw(cx);
+
+    assert_eq!(
+        view.read_with(cx, |app, _| app.selected_button),
+        ButtonId::Tv
+    );
+    assert_eq!(
+        view.read_with(cx, |app, _| app.last_action.clone()),
+        Some("切换应用".to_owned())
+    );
+}
+
+#[gpui_kit::test]
+fn remote_highlight_dpad_arc_and_zero_layout_shift(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let store = ConfigStore::new(dir.path().to_path_buf());
+    let (_view, cx) = init_window(cx, store);
+    click_selector(cx, "tab-buttons");
+
+    assert!(cx.debug_bounds("remote-dpad-highlight").is_none());
+    let dpad_before = cx.debug_bounds("remote-dpad").expect("dpad bounds");
+    let ok_before = cx.debug_bounds("remote-key-Ok").expect("ok bounds");
+
+    for (selector, button) in [
+        ("remote-key-Up", ButtonId::Up),
+        ("remote-key-Right", ButtonId::Right),
+        ("remote-key-Down", ButtonId::Down),
+        ("remote-key-Left", ButtonId::Left),
+    ] {
+        let before = cx.debug_bounds(selector).expect("direction bounds");
+        click_selector(cx, selector);
+        let after = cx
+            .debug_bounds(selector)
+            .expect("direction bounds after select");
+        assert_eq!(before, after, "selecting {button:?} must not shift layout");
+        let arc = cx
+            .debug_bounds("remote-dpad-highlight")
+            .unwrap_or_else(|| panic!("expected D-pad arc for {button:?}"));
+        assert_eq!(arc.size.width, px(144.));
+        assert_eq!(arc.size.height, px(144.));
+    }
+
+    click_selector(cx, "remote-key-Ok");
+    assert!(cx.debug_bounds("remote-dpad-highlight").is_none());
+    assert_eq!(cx.debug_bounds("remote-dpad").unwrap(), dpad_before);
+    assert_eq!(cx.debug_bounds("remote-key-Ok").unwrap(), ok_before);
 }
 
 #[gpui_kit::test]
@@ -343,8 +415,12 @@ fn remote_diagram_bottom_chin_matches_real_hardware(cx: &mut TestAppContext) {
     let body = cx.debug_bounds("remote-body").expect("remote body bounds");
     let power = cx.debug_bounds("remote-key-Power").expect("power bounds");
     let input = cx
-        .debug_bounds("remote-key-InputSwitch")
-        .expect("input switch bounds");
+        .debug_bounds("remote-key-Tv")
+        .expect("tv (input source) bounds");
+    assert!(
+        cx.debug_bounds("remote-key-InputSwitch").is_none(),
+        "physical input-source button emits KEY_TV and must bind to ButtonId::Tv"
+    );
 
     let body_bottom = body.origin.y + body.size.height;
     let power_chin = body_bottom - (power.origin.y + power.size.height);
@@ -463,6 +539,71 @@ fn assistant_button_dots_match_hardware_layout(cx: &mut TestAppContext) {
         assert!(dot.origin.x + dot.size.width <= mic.origin.x + mic.size.width);
         assert!(dot.origin.y + dot.size.height <= mic.origin.y + mic.size.height);
     }
+}
+
+#[gpui_kit::test]
+fn remote_diagram_covers_every_physical_button(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let store = ConfigStore::new(dir.path().to_path_buf());
+    let (_view, cx) = init_window(cx, store);
+    click_selector(cx, "tab-buttons");
+
+    for button in [
+        ButtonId::Up,
+        ButtonId::Down,
+        ButtonId::Left,
+        ButtonId::Right,
+        ButtonId::Ok,
+        ButtonId::Back,
+        ButtonId::Home,
+        ButtonId::Tv,
+        ButtonId::VolumeUp,
+        ButtonId::VolumeDown,
+        ButtonId::VolumeMute,
+        ButtonId::Power,
+        ButtonId::Mic,
+        ButtonId::Youtube,
+        ButtonId::Netflix,
+    ] {
+        let selector: &'static str = Box::leak(format!("remote-key-{button:?}").into_boxed_str());
+        assert!(
+            cx.debug_bounds(selector).is_some(),
+            "physical key {button:?} missing diagram selector {selector}"
+        );
+    }
+    for legacy in [ButtonId::Menu, ButtonId::InputSwitch, ButtonId::PlayPause] {
+        let selector: &'static str = Box::leak(format!("remote-key-{legacy:?}").into_boxed_str());
+        assert!(
+            cx.debug_bounds(selector).is_none(),
+            "{legacy:?} has no dedicated physical key on the remote"
+        );
+    }
+}
+
+#[gpui_kit::test]
+fn settings_switches_persist_to_settings_yaml(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let store = ConfigStore::new(dir.path().to_path_buf());
+    let (_view, cx) = init_window(cx, store.clone());
+    click_selector(cx, "tab-settings");
+
+    let initial = store.load_settings().unwrap();
+    assert!(!initial.voice_capture.enabled);
+    assert!(initial.tray.enabled);
+    assert!(initial.tray.close_to_tray);
+    assert!(!initial.autolaunch.enabled);
+
+    click_selector(cx, "switch-voice-capture-control");
+    assert!(store.load_settings().unwrap().voice_capture.enabled);
+
+    click_selector(cx, "switch-tray-control");
+    assert!(!store.load_settings().unwrap().tray.enabled);
+
+    click_selector(cx, "switch-close-to-tray-control");
+    assert!(!store.load_settings().unwrap().tray.close_to_tray);
+
+    click_selector(cx, "switch-autolaunch-control");
+    assert!(store.load_settings().unwrap().autolaunch.enabled);
 }
 
 #[test]

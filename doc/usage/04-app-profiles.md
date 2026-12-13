@@ -97,4 +97,4 @@ profiles:
 2. 检查是否处于 X11 会话（`echo $XDG_SESSION_TYPE`）。
 3. 确认布局卡片右上角的开关处于打开状态，并检查是否存在排在前面的其他布局抢先匹配。
 
-上一篇：[03 按键映射与手势](03-keybinding.md) · 返回：[README](../../README.md)
+上一篇：[03 按键映射与手势](03-keybinding.md) · 下一篇：[05 语音采集（按住说话）](05-voice-capture.md) · 返回：[README](../../README.md)

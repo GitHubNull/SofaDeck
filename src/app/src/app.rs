@@ -1,11 +1,15 @@
 use gpui_kit::component::select::{SearchableVec, SelectEvent, SelectState};
 use gpui_kit::component::{ActiveTheme, IndexPath};
 use gpui_kit::*;
-use sofadec_core::{AppProfile, AppProfilesDoc, ButtonId, ConfigStore, KeyBindingsDoc, Router};
-use sofadec_engine::{EngineCommand, EngineEvent, EngineHandle, spawn_linux_engine};
-use sofadec_platform::{ActiveWindowTracker, DeviceIdentity, WindowIdentity};
+use sofadec_core::{
+    AppProfile, AppProfilesDoc, ButtonId, ConfigStore, KeyBindingsDoc, Router, SettingsDoc,
+};
+use sofadec_engine::{EngineCommand, EngineHandle, spawn_linux_engine};
+use sofadec_platform::{ActiveWindowTracker, DeviceIdentity, TrayIcon, WindowIdentity};
+use sofadec_platform_linux::autostart::XdgAutoLaunch;
 
 use crate::pages;
+use crate::runtime::{init_autolaunch, reconcile_autolaunch, spawn_tray};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum EditingScope {
@@ -17,6 +21,7 @@ pub struct DeckApp {
     pub store: Option<ConfigStore>,
     pub bindings: KeyBindingsDoc,
     pub profiles: AppProfilesDoc,
+    pub settings: SettingsDoc,
     pub engine: Option<EngineHandle>,
     pub engine_ready: bool,
     pub devices: Vec<DeviceIdentity>,
@@ -24,17 +29,37 @@ pub struct DeckApp {
     pub current_window: Option<WindowIdentity>,
     pub last_external_window: Option<WindowIdentity>,
     pub last_action: Option<String>,
+    pub recording_active: bool,
+    pub last_recording: Option<String>,
     pub errors: Vec<String>,
     pub tab: usize,
     pub scope: EditingScope,
     pub selected_button: ButtonId,
     pub scroll: ScrollHandle,
     pub scope_select: Entity<SelectState<SearchableVec<String>>>,
+    pub(crate) tray: Option<Box<dyn TrayIcon>>,
+    pub(crate) autolaunch: Option<XdgAutoLaunch>,
+    pub(crate) window_handle: Option<AnyWindowHandle>,
+    pub(crate) quitting: bool,
 }
 
 impl DeckApp {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        Self::with_store(window, cx, ConfigStore::user_default().ok(), true)
+        Self::new_with_options(window, cx, false)
+    }
+
+    pub fn new_with_options(
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        start_minimized: bool,
+    ) -> Self {
+        Self::build(
+            window,
+            cx,
+            ConfigStore::user_default().ok(),
+            true,
+            start_minimized,
+        )
     }
 
     pub fn with_store(
@@ -43,6 +68,16 @@ impl DeckApp {
         store: Option<ConfigStore>,
         start_engine: bool,
     ) -> Self {
+        Self::build(window, cx, store, start_engine, false)
+    }
+
+    fn build(
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        store: Option<ConfigStore>,
+        start_engine: bool,
+        start_minimized: bool,
+    ) -> Self {
         let (bindings, profiles) = match &store {
             Some(store) => (
                 store.load_key_bindings().unwrap_or_default(),
@@ -50,6 +85,10 @@ impl DeckApp {
             ),
             None => (KeyBindingsDoc::default(), AppProfilesDoc::default()),
         };
+        let mut settings = store
+            .as_ref()
+            .and_then(|s| s.load_settings().ok())
+            .unwrap_or_default();
 
         let scopes = scope_items(&profiles.profiles);
         let scope_select = cx.new(|cx| {
@@ -75,10 +114,24 @@ impl DeckApp {
         )
         .detach();
 
+        let autolaunch = if start_engine {
+            init_autolaunch()
+        } else {
+            None
+        };
+        if start_engine {
+            reconcile_autolaunch(&mut settings, autolaunch.as_ref());
+            if let Some(store) = &store {
+                let _ = store.save_settings(&settings);
+            }
+        }
+        let window_handle = start_engine.then(|| window.window_handle());
+
         let mut app = Self {
             store,
             bindings,
             profiles,
+            settings,
             engine: None,
             engine_ready: false,
             devices: Vec::new(),
@@ -86,17 +139,31 @@ impl DeckApp {
             current_window: None,
             last_external_window: None,
             last_action: None,
+            recording_active: false,
+            last_recording: None,
             errors: Vec::new(),
             tab: 0,
             scope: EditingScope::Global,
             selected_button: ButtonId::Ok,
             scroll: ScrollHandle::new(),
             scope_select,
+            tray: None,
+            autolaunch,
+            window_handle,
+            quitting: false,
         };
 
         if start_engine {
             app.start_engine(cx);
             app.start_window_fallback(cx);
+            if app.settings.tray.enabled
+                && let Some(handle) = app.window_handle
+            {
+                app.tray = spawn_tray(handle, cx);
+            }
+            if start_minimized {
+                window.on_next_frame(|window, _| window.minimize_window());
+            }
         }
         app
     }
@@ -179,38 +246,6 @@ impl DeckApp {
         .detach();
     }
 
-    fn on_engine_event(&mut self, ev: EngineEvent) {
-        match ev {
-            EngineEvent::DeviceConnected(id) => {
-                if !self.devices.iter().any(|d| d.path == id.path) {
-                    self.devices.push(id);
-                }
-                self.errors.retain(|e| !e.contains("无权访问"));
-            }
-            EngineEvent::DeviceLost(path) => {
-                self.devices.retain(|d| d.path != path);
-            }
-            EngineEvent::ProfileSwitched { name } => {
-                self.active_profile = name;
-            }
-            EngineEvent::WindowChanged(win) => {
-                self.set_current_window(win);
-            }
-            EngineEvent::ActionExecuted { label } => {
-                self.last_action = Some(label);
-            }
-            EngineEvent::Error(msg) => {
-                if !self.errors.contains(&msg) {
-                    self.errors.push(msg);
-                }
-            }
-            EngineEvent::Ready => {
-                self.engine_ready = true;
-                self.errors.clear();
-            }
-        }
-    }
-
     pub fn commit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(store) = &self.store {
             if let Err(e) = store.save_key_bindings(&self.bindings) {
@@ -237,6 +272,10 @@ impl DeckApp {
             }
             if let Ok(p) = store.load_profiles() {
                 self.profiles = p;
+            }
+            if let Ok(mut s) = store.load_settings() {
+                reconcile_autolaunch(&mut s, self.autolaunch.as_ref());
+                self.settings = s;
             }
         }
         if let Some(engine) = &self.engine {
@@ -316,6 +355,7 @@ impl DeckApp {
             0 => pages::device::render(self, cx).into_any_element(),
             1 => pages::buttons::render(self, window, cx).into_any_element(),
             2 => pages::profiles::render(self, cx).into_any_element(),
+            3 => pages::settings::render(self, cx).into_any_element(),
             _ => pages::about::render(self, cx).into_any_element(),
         }
     }
@@ -375,6 +415,9 @@ impl Render for DeckApp {
                                             .label("应用布局")
                                             .debug_selector(|| "tab-profiles".into()),
                                         component::tab::Tab::new()
+                                            .label("设置")
+                                            .debug_selector(|| "tab-settings".into()),
+                                        component::tab::Tab::new()
                                             .label("关于")
                                             .debug_selector(|| "tab-about".into()),
                                     ])
@@ -401,8 +444,6 @@ impl Render for DeckApp {
 
 impl Drop for DeckApp {
     fn drop(&mut self) {
-        if let Some(engine) = self.engine.take() {
-            engine.shutdown();
-        }
+        self.shutdown_background();
     }
 }
