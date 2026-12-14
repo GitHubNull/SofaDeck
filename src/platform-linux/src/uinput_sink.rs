@@ -26,6 +26,16 @@ impl UinputSink {
             }
             keys.insert(KeyCode::new(code));
         }
+        // Pointer buttons use BTN_* codes (>247) as button numbers in X, not X11 keycodes.
+        for btn in [
+            KeyCode::BTN_LEFT,
+            KeyCode::BTN_RIGHT,
+            KeyCode::BTN_MIDDLE,
+            KeyCode::BTN_SIDE,
+            KeyCode::BTN_EXTRA,
+        ] {
+            keys.insert(btn);
+        }
 
         let mut rel = AttributeSet::<RelativeAxisCode>::new();
         for axis in [
@@ -126,6 +136,8 @@ impl InputInjector for UinputSink {
             MouseButton::Left => KeyCode::BTN_LEFT.0,
             MouseButton::Right => KeyCode::BTN_RIGHT.0,
             MouseButton::Middle => KeyCode::BTN_MIDDLE.0,
+            MouseButton::Side => KeyCode::BTN_SIDE.0,
+            MouseButton::Extra => KeyCode::BTN_EXTRA.0,
         };
         let value = match state {
             KeyState::Pressed => 1,

@@ -75,14 +75,23 @@
 
 ### 鼠标
 
-- `mouse_left_click`、`mouse_right_click`、`mouse_middle_click`
-- `mouse_wheel_up`、`mouse_wheel_down`
-- `mouse_move`：参数 `dx`、`dy`（整数像素）。
+- 单击：`mouse_left_click`、`mouse_right_click`、`mouse_middle_click`、`mouse_x1_click`（侧键后退）、`mouse_x2_click`（侧键前进）。
+- 滚轮与移动：`mouse_wheel_up`、`mouse_wheel_down`、`mouse_move`（参数 `dx`、`dy`，整数像素）。
+- 按住拖拽（仅限**长按**槽位）：`mouse_left_hold`、`mouse_right_hold`、`mouse_x1_hold`、`mouse_x2_hold`。长按超过 550ms 后按下对应鼠标键，松开遥控器按键时释放，可用于拖拽窗口、框选文本或按住侧键。若误绑到单击/双击槽位，引擎会降级为一次轻点（tap）。
+
+### 窗口与输入聚焦
+
+- `close_application`：通过 X11 `WM_DELETE_WINDOW` 正常关闭窗口（**绝不强杀进程**）。
+  - `mode: current`：关闭当前前台窗口。
+  - `mode: specified` + `target: 进程名`：按 `/proc/<pid>/comm` 或 `WM_CLASS` 忽略大小写匹配，单次最多关闭 10 个窗口；无匹配时报告错误。
+- `focus_input`：聚焦输入框（Linux 无 UIA 自动探测，提供两种手动方式）。
+  - `mode: shortcut` + `keys: [...]`：发送聚焦快捷键（如浏览器的 `Ctrl+L`）。
+  - `mode: point` + `x`、`y`：将鼠标指针移动到屏幕绝对坐标（`0..=32767`）并单击左键。
 
 ### 应用与组合
 
 - `launch_app`：参数 `target`（启动命令）。不含空格时直接执行；含空格时通过 `sh -c` 执行，标准输入输出重定向到空设备。
-- `composite`：顺序执行多个子动作，参数 `steps` 为动作数组（1～20 步，不允许嵌套 `composite`）。目前需直接编辑 YAML 配置使用。
+- `composite`：顺序执行多个子动作，参数 `steps` 为动作数组（1～20 步，不允许嵌套 `composite`、鼠标按住类或聚焦输入框动作）。目前需直接编辑 YAML 配置使用。与 MoteDeck 一致，步间延迟为：`launch_app` 之后等待 **1.2 秒**（等待应用启动），其余步骤之间等待 **0.12 秒**。
 
 ## 5. 直接编辑 YAML 配置（进阶）
 

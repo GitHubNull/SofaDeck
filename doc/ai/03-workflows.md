@@ -8,7 +8,7 @@
 2. **查现状**：先读目标模块源码（不要凭记忆猜 API，尤其是 `gpui-kit 0.13` 与 `evdev 0.13`）。
    - 查阅 `gpui-kit` 本地源码：`$CARGO_HOME/registry/src/*/gpui-kit-0.13.0/src/` 与 `gpui-component-0.13.0/src/`。
    - 查阅参考实现：只读查看 `tmp/ref/MoteDeck`，**绝不写入**。
-3. **守边界**：确认改动属于 v2 范围；语音识别/文字输入与 Windows/macOS 后端不要提前实现。
+3. **守边界**：确认改动属于已批准的 v0.4.x 路线图（批次 A+B → C 语音 latch/槽位 → D 虚拟麦 → E 本地 ASR/上屏 → F 电量/更新检查）；Windows 生态、UIA 元素导航、多遥控器与 Win/mac 后端不要提前实现，已定稿 DSP 文件禁改。
 4. **小步验证**：改纯逻辑先跑对应 `test/tests/*.rs`，改 UI 先跑无头测试再目视检查。
 
 ## 2. SOP A：新增或修改 `Action` 动作类型
@@ -19,8 +19,8 @@
    - 更新 `is_key_hold()`（若该动作支持按下保持）、`label()`、`Display`/摘要。
 2. **修改 `src/engine/src/executor.rs`**：
    - 在 `execute_trigger`（以及必要的 `hold_start` / `hold_end`）中实现执行逻辑。若注入新键码，确认 `OutKey` 在 `platform` 与 `platform-linux/keycode_table.rs` 中同步添加且码值 ≤ 247。
-3. **修改 `src/app/src/pages/buttons.rs`**：
-   - 在 `presets()` 中添加预设项，或在 `ActionEditor` 中添加参数输入 UI。
+3. **修改 `src/app/src/pages/action_presets.rs` 与 `action_params.rs`**：
+   - 在 `presets()` 中添加预设项（仅长按可用的动作用 `Preset::hold`），或在 `ActionEditor` 中添加参数输入 UI。
 4. **补充测试**：
    - `test/tests/config.rs`：合法载荷往返序列化 + 非法载荷降级为 `Disabled`。
    - `test/tests/executor.rs`：Mock 注入器验证调用序列。
@@ -53,6 +53,8 @@
 4. **添加测试选择器**：为可交互元素添加 `.debug_selector(|| "stable-id".into())`。
 5. **补充无头测试**：在 `test/tests/ui.rs` 中使用 `DeckApp::with_store(window, cx, Some(temp_store), false)` + `Root::new` + 双帧 `draw` 编写测试。
 6. **目视验证**：在 X11 桌面上运行 `cargo run -p sofadec-app`，将窗口截图保存到 `tmp/screenshots/`（不要提交到 git）。
+7. **无头测试注意**：`VisualTestContext::run_until_parked()` 只跑后台执行器，前台 `cx.spawn` 必须调 `cx.cx.run_until_parked()`（建议统一走 `pump(cx)`）；`simulate_click` 不检查滚动裁剪，视口外按钮先滚动到底再点；通知用 `Anchor::BottomRight` 避免遮挡右上角按钮。
+8. **本机真机自测**：不需要外部硬件的验证由代理用 `computer-use` 运行时 + 临时探针自行完成，不要交给用户手动点。因 Qoder 每次工具调用后会自动置前主窗口，需在同一 Bash 命令内先 `wmctrl -ia <目标窗口>` 再执行注入，并以窗口标题/CLI 输出做断言。
 
 ## 6. 交付前强制验证清单
 
@@ -83,7 +85,8 @@ cargo build -p sofadec-app -p sofadec-cli
 | GPUI 页面 / 组件 / 测试方式 | `doc/dev/05-ui.md` |
 | 键码表 / `OutKey` / 调试 CLI | `doc/dev/06-keycodes.md`、`README.md` |
 | 语音采集 / ADPCM / ATVV RX | `doc/usage/05-voice-capture.md`、`doc/dev/07-voice-pipeline.md` |
-| 系统托盘 / 开机自启 / `settings.yaml` | `doc/usage/06-tray-and-autostart.md`、`doc/dev/08-tray-and-autostart.md` |
+| 系统托盘 / 开机自启 / 单实例 / `settings.yaml` | `doc/usage/06-tray-and-autostart.md`、`doc/dev/08-tray-and-autostart.md` |
+| 配置导入导出 / 备份 | `doc/usage/07-config-import-export.md`、`doc/usage/04-app-profiles.md`、`README.md` |
 | 架构分层 / 设计不变量 / 目录规范 | `AGENTS.md`、`doc/ai/01-context.md`、`doc/ai/02-module-map.md` |
 
 上一篇：[AI 02 模块地图与 API 索引](02-module-map.md) · 返回：[README](../../README.md)

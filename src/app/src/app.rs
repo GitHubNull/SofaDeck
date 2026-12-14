@@ -7,6 +7,7 @@ use sofadec_core::{
 use sofadec_engine::{EngineCommand, EngineHandle, spawn_linux_engine};
 use sofadec_platform::{ActiveWindowTracker, DeviceIdentity, TrayIcon, WindowIdentity};
 use sofadec_platform_linux::autostart::XdgAutoLaunch;
+use sofadec_platform_linux::single_instance::PrimaryInstance;
 
 use crate::pages;
 use crate::runtime::{init_autolaunch, reconcile_autolaunch, spawn_tray};
@@ -52,6 +53,7 @@ pub struct DeckApp {
     pub recording_active: bool,
     pub last_recording: Option<LastRecording>,
     pub errors: Vec<String>,
+    pub import_export_status: Option<String>,
     pub tab: usize,
     pub scope: EditingScope,
     pub selected_button: ButtonId,
@@ -59,6 +61,7 @@ pub struct DeckApp {
     pub scope_select: Entity<SelectState<SearchableVec<String>>>,
     pub(crate) tray: Option<Box<dyn TrayIcon>>,
     pub(crate) autolaunch: Option<XdgAutoLaunch>,
+    pub(crate) single_instance: Option<PrimaryInstance>,
     pub(crate) window_handle: Option<AnyWindowHandle>,
     pub(crate) recording_opener: Option<RecordingOpener>,
     pub(crate) quitting: bool,
@@ -168,6 +171,7 @@ impl DeckApp {
             recording_active: false,
             last_recording: None,
             errors: Vec::new(),
+            import_export_status: None,
             tab: 0,
             scope: EditingScope::Global,
             selected_button: ButtonId::Ok,
@@ -175,6 +179,7 @@ impl DeckApp {
             scope_select,
             tray: None,
             autolaunch,
+            single_instance: None,
             window_handle,
             recording_opener,
             quitting: false,

@@ -4,6 +4,7 @@ use gpui_kit::component::switch::Switch;
 use gpui_kit::*;
 
 use crate::app::DeckApp;
+use crate::pages::import_export;
 
 pub fn render(app: &DeckApp, cx: &mut Context<DeckApp>) -> impl IntoElement {
     let theme = cx.theme();
@@ -122,6 +123,7 @@ pub fn render(app: &DeckApp, cx: &mut Context<DeckApp>) -> impl IntoElement {
                         )),
                 ),
         )
+        .child(import_export::render_card(app, cx))
 }
 
 fn setting_row(

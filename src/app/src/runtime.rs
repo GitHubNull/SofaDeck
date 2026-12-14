@@ -4,9 +4,18 @@ use sofadec_core::SettingsDoc;
 use sofadec_engine::EngineEvent;
 use sofadec_platform::{AutoLaunch, TrayCommand, TrayIcon, VoiceCaptureEvent};
 use sofadec_platform_linux::autostart::XdgAutoLaunch;
+use sofadec_platform_linux::single_instance::PrimaryInstance;
 use sofadec_platform_linux::tray::spawn_tray_icon;
 
 use crate::app::{DeckApp, LastRecording, RecordingOpener};
+
+pub(crate) fn activate_main_window(window_handle: AnyWindowHandle, cx: &mut App) {
+    let _ = window_handle.update(cx, |_, window, _| {
+        window.activate_window();
+        window.request_attention();
+    });
+    cx.activate(true);
+}
 
 pub(crate) fn init_autolaunch() -> Option<XdgAutoLaunch> {
     match XdgAutoLaunch::for_current_exe() {
@@ -40,10 +49,7 @@ pub(crate) fn spawn_tray(
                 while let Ok(cmd) = rx.recv().await {
                     let alive = this.update(cx, |this, cx| match cmd {
                         TrayCommand::ShowWindow => {
-                            let _ = window_handle.update(cx, |_, window, _| {
-                                window.activate_window();
-                            });
-                            cx.activate(true);
+                            activate_main_window(window_handle, cx);
                         }
                         TrayCommand::Quit => {
                             this.shutdown_background();
@@ -66,6 +72,25 @@ pub(crate) fn spawn_tray(
 }
 
 impl DeckApp {
+    pub fn attach_single_instance(&mut self, primary: PrimaryInstance, cx: &mut Context<Self>) {
+        let Some(window_handle) = self.window_handle else {
+            return;
+        };
+        let rx = primary.events();
+        self.single_instance = Some(primary);
+        cx.spawn(async move |this, cx| {
+            while rx.recv().await.is_ok() {
+                let alive = this.update(cx, |_, cx| {
+                    activate_main_window(window_handle, cx);
+                });
+                if alive.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
     #[doc(hidden)]
     pub fn on_engine_event(&mut self, ev: EngineEvent) {
         match ev {
@@ -193,6 +218,7 @@ impl DeckApp {
 
     pub fn shutdown_background(&mut self) {
         self.quitting = true;
+        self.single_instance.take();
         if let Some(engine) = self.engine.take() {
             engine.shutdown();
         }

@@ -9,11 +9,15 @@ mod keycode_table;
 #[cfg(target_os = "linux")]
 pub mod opener;
 #[cfg(target_os = "linux")]
+pub mod single_instance;
+#[cfg(target_os = "linux")]
 pub mod tray;
 #[cfg(target_os = "linux")]
 mod uinput_sink;
 #[cfg(target_os = "linux")]
 pub mod voice;
+#[cfg(target_os = "linux")]
+mod x11_actions;
 #[cfg(target_os = "linux")]
 mod x11_window;
 
@@ -25,6 +29,11 @@ pub use keycode_table::{KeycodeTable, MAX_X11_SAFE_EVDEV_CODE, out_key_code};
 pub use tray::spawn_tray_icon;
 #[cfg(target_os = "linux")]
 pub use uinput_sink::UinputSink;
+#[cfg(target_os = "linux")]
+pub use x11_actions::{
+    CLOSE_WINDOWS_LIMIT, WindowMatchInfo, X11DesktopControl, process_matches,
+    select_windows_to_close, wm_delete_message,
+};
 #[cfg(target_os = "linux")]
 pub use x11_window::{X11WindowTracker, is_wayland_session, read_active_window};
 

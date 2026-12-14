@@ -7,6 +7,7 @@ use gpui_kit::*;
 use sofadec_core::AppProfile;
 
 use crate::app::{DeckApp, EditingScope};
+use crate::pages::import_export::{self, TransferAction};
 
 pub fn render(app: &mut DeckApp, cx: &mut Context<DeckApp>) -> impl IntoElement {
     let theme = cx.theme();
@@ -122,10 +123,26 @@ pub fn render(app: &mut DeckApp, cx: &mut Context<DeckApp>) -> impl IntoElement 
                             })),
                     )
                     .child(
+                        Button::new(("export-profile", ix))
+                            .ghost()
+                            .compact()
+                            .label("导出")
+                            .debug_selector(move || format!("export-profile-{ix}"))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                import_export::start_transfer(
+                                    this,
+                                    TransferAction::ExportProfile(ix),
+                                    window,
+                                    cx,
+                                );
+                            })),
+                    )
+                    .child(
                         Button::new(("delete-profile", ix))
                             .ghost()
                             .compact()
                             .label("删除")
+                            .debug_selector(move || format!("delete-profile-{ix}"))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.profiles.profiles.remove(ix);
                                 this.commit(window, cx);
@@ -153,13 +170,33 @@ pub fn render(app: &mut DeckApp, cx: &mut Context<DeckApp>) -> impl IntoElement 
                 .justify_between()
                 .child(div().text_xl().font_weight(FontWeight::BOLD).child("按应用切换布局"))
                 .child(
-                    Button::new("add-profile")
-                        .primary()
-                        .label("新增布局")
-                        .debug_selector(|| "add-profile".into())
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            open_profile_dialog(this, None, window, cx);
-                        })),
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            Button::new("import-profile")
+                                .outline()
+                                .label("导入布局…")
+                                .debug_selector(|| "import-profile".into())
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    import_export::start_transfer(
+                                        this,
+                                        TransferAction::ImportProfile,
+                                        window,
+                                        cx,
+                                    );
+                                })),
+                        )
+                        .child(
+                            Button::new("add-profile")
+                                .primary()
+                                .label("新增布局")
+                                .debug_selector(|| "add-profile".into())
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    open_profile_dialog(this, None, window, cx);
+                                })),
+                        ),
                 ),
         )
         .child(

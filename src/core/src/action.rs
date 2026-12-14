@@ -5,11 +5,27 @@ use thiserror::Error;
 
 pub const MAX_COMPOSITE_STEPS: usize = 20;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CloseMode {
+    Current,
+    Specified,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FocusMode {
+    Shortcut,
+    Point,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Action {
     Disabled,
-    KeyCombo { keys: Vec<OutKey> },
+    KeyCombo {
+        keys: Vec<OutKey>,
+    },
     Escape,
     Return,
     ArrowUp,
@@ -27,11 +43,42 @@ pub enum Action {
     MouseLeftClick,
     MouseRightClick,
     MouseMiddleClick,
+    MouseX1Click,
+    MouseX2Click,
+    MouseLeftHold,
+    MouseRightHold,
+    MouseX1Hold,
+    MouseX2Hold,
     MouseWheelUp,
     MouseWheelDown,
-    MouseMove { dx: i32, dy: i32 },
-    LaunchApp { target: String },
-    Composite { steps: Vec<Action> },
+    MouseMove {
+        dx: i32,
+        dy: i32,
+    },
+    LaunchApp {
+        target: String,
+    },
+    CloseApplication {
+        mode: CloseMode,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        target: Option<String>,
+    },
+    FocusInput {
+        mode: FocusMode,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        keys: Vec<OutKey>,
+        #[serde(default, skip_serializing_if = "is_zero")]
+        x: i32,
+        #[serde(default, skip_serializing_if = "is_zero")]
+        y: i32,
+    },
+    Composite {
+        steps: Vec<Action>,
+    },
+}
+
+fn is_zero(v: &i32) -> bool {
+    *v == 0
 }
 
 #[derive(Debug, Error)]
@@ -42,10 +89,18 @@ pub enum ActionError {
     TooManySteps,
     #[error("组合动作内不允许嵌套组合动作")]
     NestedComposite,
+    #[error("组合动作内不允许鼠标按住类动作")]
+    HoldNotAllowedInComposite,
+    #[error("组合动作内不允许聚焦输入框动作")]
+    FocusNotAllowedInComposite,
     #[error("组合键至少需要一个按键")]
     EmptyKeyCombo,
     #[error("应用启动目标不能为空")]
     EmptyLaunchTarget,
+    #[error("关闭指定应用必须提供进程名")]
+    EmptyCloseTarget,
+    #[error("点击坐标必须在 0..=32767 范围内")]
+    InvalidFocusPoint,
     #[error("未知或 v2 保留动作类型")]
     Unsupported,
 }
@@ -78,6 +133,18 @@ impl Action {
         )
     }
 
+    /// Mouse-hold actions follow the physical key: press on long-press trigger,
+    /// release when the remote button is released.
+    pub fn is_hold_only(&self) -> bool {
+        matches!(
+            self,
+            Action::MouseLeftHold
+                | Action::MouseRightHold
+                | Action::MouseX1Hold
+                | Action::MouseX2Hold
+        )
+    }
+
     pub fn kind_str(&self) -> &'static str {
         match self {
             Action::Disabled => "disabled",
@@ -99,10 +166,18 @@ impl Action {
             Action::MouseLeftClick => "mouse_left_click",
             Action::MouseRightClick => "mouse_right_click",
             Action::MouseMiddleClick => "mouse_middle_click",
+            Action::MouseX1Click => "mouse_x1_click",
+            Action::MouseX2Click => "mouse_x2_click",
+            Action::MouseLeftHold => "mouse_left_hold",
+            Action::MouseRightHold => "mouse_right_hold",
+            Action::MouseX1Hold => "mouse_x1_hold",
+            Action::MouseX2Hold => "mouse_x2_hold",
             Action::MouseWheelUp => "mouse_wheel_up",
             Action::MouseWheelDown => "mouse_wheel_down",
             Action::MouseMove { .. } => "mouse_move",
             Action::LaunchApp { .. } => "launch_app",
+            Action::CloseApplication { .. } => "close_application",
+            Action::FocusInput { .. } => "focus_input",
             Action::Composite { .. } => "composite",
         }
     }
@@ -142,10 +217,30 @@ impl Action {
             Action::MouseLeftClick => "鼠标左键单击".into(),
             Action::MouseRightClick => "鼠标右键单击".into(),
             Action::MouseMiddleClick => "鼠标中键单击".into(),
+            Action::MouseX1Click => "鼠标侧键 X1 单击".into(),
+            Action::MouseX2Click => "鼠标侧键 X2 单击".into(),
+            Action::MouseLeftHold => "鼠标左键按住（拖拽）".into(),
+            Action::MouseRightHold => "鼠标右键按住".into(),
+            Action::MouseX1Hold => "鼠标侧键 X1 按住".into(),
+            Action::MouseX2Hold => "鼠标侧键 X2 按住".into(),
             Action::MouseWheelUp => "鼠标滚轮向上".into(),
             Action::MouseWheelDown => "鼠标滚轮向下".into(),
             Action::MouseMove { dx, dy } => format!("鼠标移动 ({dx}, {dy})"),
             Action::LaunchApp { target } => format!("启动应用: {target}"),
+            Action::CloseApplication { mode, target } => match mode {
+                CloseMode::Current => "关闭前台窗口".into(),
+                CloseMode::Specified => {
+                    format!("关闭应用: {}", target.as_deref().unwrap_or("（未指定）"))
+                }
+            },
+            Action::FocusInput { mode, keys, x, y } => match mode {
+                FocusMode::Shortcut if !keys.is_empty() => {
+                    let combo = Action::KeyCombo { keys: keys.clone() };
+                    format!("聚焦输入框（快捷键 {}）", combo.label())
+                }
+                FocusMode::Shortcut => "聚焦输入框（快捷键）".into(),
+                FocusMode::Point => format!("聚焦输入框（点击 {x}, {y}）"),
+            },
             Action::Composite { steps } => format!("组合动作（{} 步）", steps.len()),
         }
     }
@@ -159,6 +254,27 @@ impl Action {
                 Err(ActionError::EmptyLaunchTarget)
             }
             Action::LaunchApp { .. } => Ok(()),
+            Action::CloseApplication {
+                mode: CloseMode::Specified,
+                target,
+            } if target.as_deref().map(str::trim).unwrap_or("").is_empty() => {
+                Err(ActionError::EmptyCloseTarget)
+            }
+            Action::CloseApplication { .. } => Ok(()),
+            Action::FocusInput {
+                mode: FocusMode::Shortcut,
+                keys,
+                ..
+            } if keys.is_empty() => Err(ActionError::EmptyKeyCombo),
+            Action::FocusInput {
+                mode: FocusMode::Point,
+                x,
+                y,
+                ..
+            } if !(0..=i16::MAX as i32).contains(x) || !(0..=i16::MAX as i32).contains(y) => {
+                Err(ActionError::InvalidFocusPoint)
+            }
+            Action::FocusInput { .. } => Ok(()),
             Action::Composite { steps } => {
                 if steps.is_empty() {
                     return Err(ActionError::EmptyComposite);
@@ -169,6 +285,12 @@ impl Action {
                 for step in steps {
                     if matches!(step, Action::Composite { .. }) {
                         return Err(ActionError::NestedComposite);
+                    }
+                    if step.is_hold_only() {
+                        return Err(ActionError::HoldNotAllowedInComposite);
+                    }
+                    if matches!(step, Action::FocusInput { .. }) {
+                        return Err(ActionError::FocusNotAllowedInComposite);
                     }
                     step.validate()?;
                 }
@@ -204,6 +326,12 @@ impl Action {
             "mouse_left_click" => Some(Action::MouseLeftClick),
             "mouse_right_click" => Some(Action::MouseRightClick),
             "mouse_middle_click" => Some(Action::MouseMiddleClick),
+            "mouse_x1_click" => Some(Action::MouseX1Click),
+            "mouse_x2_click" => Some(Action::MouseX2Click),
+            "mouse_left_hold" => Some(Action::MouseLeftHold),
+            "mouse_right_hold" => Some(Action::MouseRightHold),
+            "mouse_x1_hold" => Some(Action::MouseX1Hold),
+            "mouse_x2_hold" => Some(Action::MouseX2Hold),
             "mouse_wheel_up" => Some(Action::MouseWheelUp),
             "mouse_wheel_down" => Some(Action::MouseWheelDown),
             _ => None,
@@ -230,6 +358,51 @@ impl Action {
                     .unwrap_or("")
                     .to_string();
                 Action::LaunchApp { target }
+            }
+            "close_application" => {
+                let Some(mode) = obj
+                    .get("mode")
+                    .and_then(Value::as_str)
+                    .and_then(|s| serde_yaml::from_value(Value::String(s.into())).ok())
+                else {
+                    return Action::Disabled;
+                };
+                let target = obj
+                    .get("target")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string);
+                Action::CloseApplication { mode, target }
+            }
+            "focus_input" => {
+                let Some(mode) = obj
+                    .get("mode")
+                    .and_then(Value::as_str)
+                    .and_then(|s| serde_yaml::from_value(Value::String(s.into())).ok())
+                else {
+                    return Action::Disabled;
+                };
+                let keys = match obj.get("keys") {
+                    Some(v) => serde_yaml::from_value(v.clone()).unwrap_or_default(),
+                    None => Vec::new(),
+                };
+                let default_coord = match mode {
+                    FocusMode::Shortcut => 0,
+                    FocusMode::Point => -1,
+                };
+                let x = obj
+                    .get("x")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(default_coord);
+                let y = obj
+                    .get("y")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(default_coord);
+                let (Ok(x), Ok(y)) = (i32::try_from(x), i32::try_from(y)) else {
+                    return Action::Disabled;
+                };
+                Action::FocusInput { mode, keys, x, y }
             }
             "composite" => serde_yaml::from_value::<Vec<Value>>(
                 obj.get("steps").cloned().unwrap_or(Value::Sequence(vec![])),

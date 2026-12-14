@@ -2,7 +2,7 @@
 
 把蓝牙电视遥控器变成电脑的快捷键面板。使用 **Rust + [GPUI Kit](https://github.com/longbridge/gpui-component)** 构建，功能参考 [MoteDeck](https://github.com/HZDavy/MoteDeck)。
 
-> **当前版本**：v0.3.0（v2）
+> **当前版本**：v0.4.0
 > **已支持平台**：Linux Mint / Ubuntu（X11 会话，如 Cinnamon）
 > **首发适配硬件**：Google Chromecast Voice Remote（USB VID:PID `18d1:9450` / `18d1:9451`）
 > **架构预留**：Windows、macOS 平台后端（`VoiceCapture`、`TrayIcon`、`AutoLaunch` 已在 Linux 落地）。
@@ -13,10 +13,12 @@
 - **丰富的动作类型**：
   - 模拟键盘组合键（如 `Ctrl+C`、`Alt+F4`、`Ctrl+Shift+T`）与常用导航键。
   - 系统音量控制（音量 + / − / 静音）、播放 / 暂停。
-  - 模拟鼠标左 / 中 / 右键单击、滚轮上下、相对位移。
-  - 启动本地应用程序或命令。
-  - 组合动作（顺序执行多个步骤，最多 20 步）。
+  - 模拟鼠标左 / 中 / 右 / 侧键 X1 / X2 单击、滚轮上下、相对位移，以及长按专属的鼠标按住拖拽。
+  - 启动本地应用程序或命令；通过 X11 `WM_DELETE_WINDOW` 正常关闭前台/指定进程窗口；发送聚焦快捷键或点击绝对坐标。
+  - 组合动作（顺序执行多个步骤，最多 20 步；启动应用后等待 1.2s，其余步间 0.12s）。
 - **按应用自动切换布局（App Profiles）**：根据前台窗口的进程名（`/proc/<pid>/comm`）或 `WM_CLASS` 自动套用不同的按键映射；未覆盖的按键自动继承全局默认。
+- **配置导入导出与备份**：完整配置包与单个应用布局均可导出为 YAML 或从 YAML 导入，导入前自动备份到 `~/.config/sofadec/backups/`；支持 CLI 与图形界面（含无 portal 路径降级）。
+- **单实例运行**：同一用户仅允许一个图形实例，重复启动自动唤起已最小化的主窗口。
 - **内核级独占捕获与注入**：通过 Linux `evdev`（`EVIOCGRAB`）直接读取遥控器，避免与桌面媒体键冲突；通过 `uinput` 注入虚拟键盘/鼠标事件。
 - **语音键触发（ATVV 桥接）**：Chromecast 语音键不走标准 HID 通道，SofaDeck 通过 ATVV GATT 私有通道自动握手并捕获按下/松开事件，可像普通按键一样绑定任意动作。
 - **语音采集（按住说话，v2）**：订阅 ATVV RX 通道（`ab5e0003`，优先 `AcquireNotify`），协商 ATVV v1.0（回退 v0.4）并连续解码 IMA ADPCM；经去轰鸣/辅音 EQ/低架厚度/响度均衡、STFT 谱降噪、双路径喷麦与过载抑制、去齿音与前视限幅后落盘为本地 16kHz 单声道 WAV；与按键绑定并行，默认关闭。
@@ -75,6 +77,8 @@ cargo run -p sofadec-cli -- run
 | `sofadec watch` | 打印 X11 前台窗口变化（用于排查应用布局匹配） |
 | `sofadec inject-test` | 验证 `uinput` 注入权限（发送一次 Ctrl+Shift 轻点与 10px 鼠标微移） |
 | `sofadec config-path` | 打印并初始化用户配置目录 |
+| `sofadec export <path>` / `import <path>` | 导出 / 导入完整配置包（导入前自动备份） |
+| `sofadec export-profile <id> <path>` / `import-profile <path>` | 导出 / 导入单个应用布局 |
 
 ## 目录结构
 
@@ -105,6 +109,7 @@ SofaDeck/
   - [04 按应用切换布局](doc/usage/04-app-profiles.md)
   - [05 语音采集（按住说话）](doc/usage/05-voice-capture.md)
   - [06 系统托盘与开机自启](doc/usage/06-tray-and-autostart.md)
+  - [07 配置导入导出与备份](doc/usage/07-config-import-export.md)
 - **开发维护教程（人类）**：
   - [01 开发环境搭建](doc/dev/01-getting-started.md)
   - [02 整体架构](doc/dev/02-architecture.md)

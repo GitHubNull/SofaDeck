@@ -91,7 +91,24 @@ profiles:
 - `match_wm_class`：WM_CLASS 列表。
 - `overrides`：结构与 `key_bindings.yaml` 相同，仅存放差异项。
 
-## 5. 排查布局未生效
+## 5. 导出与导入单个布局
+
+在“应用布局”标签页中，可以只分享或备份某一个应用的布局（不影响其他布局）：
+
+- **导出**：点击目标布局卡片上的 **“导出”**，选择保存位置，生成 `sofadec-profile-<id>.yaml`。
+- **导入**：点击页面右上角的 **“导入布局…”**，选择之前导出的 YAML 文件，确认后导入：
+  - 若本地已存在相同 `id` 的布局，会**替换**该布局；否则**追加**到列表末尾。
+  - 导入前会自动把当前配置快照到 `~/.config/sofadec/backups/<时间戳>/`。
+  - 若系统文件对话框不可用（缺少 XDG portal），会自动弹出路径输入框供手动填写。
+
+命令行等价操作：
+
+```bash
+sofadec-cli export-profile <布局id> ~/Desktop/nemo.yaml
+sofadec-cli import-profile ~/Desktop/nemo.yaml
+```
+
+## 6. 排查布局未生效
 
 1. 在终端运行 `./target/debug/sofadec watch`，然后切换到目标应用，观察输出的 `process` 和 `wm_class` 是否与布局中填写的一致。
 2. 检查是否处于 X11 会话（`echo $XDG_SESSION_TYPE`）。

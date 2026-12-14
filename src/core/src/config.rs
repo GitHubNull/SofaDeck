@@ -88,6 +88,10 @@ impl ConfigStore {
         serde_yaml::from_str(&raw).unwrap_or_default()
     }
 
+    pub fn save_keycode_overrides(&self, map: &BTreeMap<u16, ButtonId>) -> Result<(), ConfigError> {
+        write_yaml_atomic(&self.keycodes_path(), map)
+    }
+
     pub fn load_key_bindings(&self) -> Result<KeyBindingsDoc, ConfigError> {
         let path = self.key_bindings_path();
         if !path.exists() {
@@ -129,7 +133,7 @@ impl ConfigStore {
     }
 }
 
-fn write_yaml_atomic<T: Serialize>(path: &Path, value: &T) -> Result<(), ConfigError> {
+pub(crate) fn write_yaml_atomic<T: Serialize>(path: &Path, value: &T) -> Result<(), ConfigError> {
     let mut text = serde_yaml::to_string(value)?;
     if !text.ends_with('\n') {
         text.push('\n');

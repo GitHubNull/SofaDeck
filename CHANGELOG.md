@@ -4,6 +4,19 @@
 
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [Unreleased]
+
+## [0.4.0] - 2026-12-14
+
+### Added
+- **鼠标增强动作**：新增侧键单击 `mouse_x1_click` / `mouse_x2_click`（`BTN_SIDE` / `BTN_EXTRA`）与长按专属按住动作 `mouse_left_hold` / `mouse_right_hold` / `mouse_x1_hold` / `mouse_x2_hold`（松开遥控器按键即释放，其他槽位自动降级为轻点）。
+- **窗口关闭与输入聚焦**：新增 `close_application`（X11 `WM_DELETE_WINDOW` 正常关闭当前窗口或按进程名/`WM_CLASS` 匹配关闭，上限 10 个，绝不强杀）与 `focus_input`（发送聚焦快捷键，或移动指针到绝对坐标并单击左键）；动作编辑器支持参数填写。
+- **配置导入导出与自动备份**：支持完整配置包（全局按键 + 应用布局 + 键码覆盖 + 通用设置）与单个应用布局的 YAML 导出/导入；导入前自动快照到 `~/.config/sofadec/backups/<时间戳>/`，先校验顶层信封与版本再原子替换，单条坏动作仍按 fail-closed 降级为 `disabled`；提供设置页/布局页入口（portal 缺失时降级路径输入）及 CLI `export` / `import` / `export-profile` / `import-profile`。
+- **单实例运行**：基于 Linux abstract unix socket（`sofadec-<uid>-v1`）实现每用户单实例；重复启动向首实例发送 `show` 并退出，首实例自动唤起前置主窗口，进程退出无残留锁文件。
+
+### Changed
+- **组合动作步间延迟对齐 MoteDeck**：`launch_app` 之后等待 1.2s，其余步骤之间等待 0.12s（原为统一 5ms）。
+
 ## [0.3.1] - 2026-12-14
 
 ### Added
@@ -51,6 +64,9 @@
 - 基于 X11 前台窗口的应用布局自动切换（稀疏覆盖三态语义），`evdev` 独占捕获 + `uinput` 注入（键码 ≤247 校验）与蓝牙断连自动重抓。
 - ATVV GATT 桥接捕获语音键按下/松开事件（仅按键事件），四页 GPUI 设置界面与 42 项自动化测试。
 
+[Unreleased]: https://github.com/GitHubNull/SofaDeck/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/GitHubNull/SofaDeck/compare/v0.3.1...v0.4.0
+[0.3.1]: https://github.com/GitHubNull/SofaDeck/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/GitHubNull/SofaDeck/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/GitHubNull/SofaDeck/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/GitHubNull/SofaDeck/releases/tag/v0.1.0

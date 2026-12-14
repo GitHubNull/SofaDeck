@@ -48,4 +48,12 @@ X-GNOME-Autostart-enabled=true
 ./target/release/sofadec-app --minimized
 ```
 
-上一篇：[05 语音采集（按住说话）](05-voice-capture.md) · 返回：[README](../../README.md)
+## 4. 单实例运行
+
+SofaDeck 在同一用户会话中只允许运行一个图形实例（避免重复独占遥控器 evdev 与蓝牙通道）：
+
+- 首次启动时，进程会在 Linux abstract unix socket（`sofadec-<uid>-v1`）上监听；进程退出或崩溃后由内核自动回收，不会留下过期锁文件。
+- 当窗口已最小化到托盘时，再次点击应用图标或执行 `sofadec-app`，新进程会向已有实例发送 `show` 请求并立即退出，已有实例收到后自动唤起并前置主窗口。
+- 若无法确认单实例所有权（例如 socket 权限异常），程序会报错退出，绝不冒险启动第二个引擎争抢硬件。
+
+上一篇：[05 语音采集（按住说话）](05-voice-capture.md) · 下一篇：[07 配置导入导出与备份](07-config-import-export.md) · 返回：[README](../../README.md)

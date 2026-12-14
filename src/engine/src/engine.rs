@@ -7,18 +7,19 @@ use std::time::Instant;
 
 use async_channel::Sender;
 use sofadec_core::{
-    AppProfilesDoc, ButtonId, ConfigStore, GestureEffect, GestureEngine, KeyBindingsDoc, Router,
+    Action, AppProfilesDoc, ButtonId, ConfigStore, GestureEngine, KeyBindingsDoc, Router,
     SettingsDoc,
 };
 use sofadec_platform::{
-    ActiveWindowTracker, DeviceIdentity, InputInjector, InputSource, KeyState, PlatformError,
-    RawKeyEvent, VoiceCapture, VoiceCaptureEvent, WindowIdentity,
+    ActiveWindowTracker, DesktopControl, DeviceIdentity, InputInjector, InputSource, KeyState,
+    PlatformError, RawKeyEvent, VoiceCapture, VoiceCaptureEvent, WindowIdentity,
 };
 use sofadec_platform_linux::EvdevSource;
 use sofadec_platform_linux::atvv::VoiceKeyEvent;
 use sofadec_platform_linux::voice::{CaptureHandle, WorkerMsg};
 use sofadec_platform_linux::{
-    KeycodeTable, UinputSink, X11WindowTracker, find_remote_nodes, watch_input_nodes,
+    KeycodeTable, UinputSink, X11DesktopControl, X11WindowTracker, find_remote_nodes,
+    watch_input_nodes,
 };
 
 use crate::executor::ActionExecutor;
@@ -91,6 +92,9 @@ pub fn spawn_linux_engine(store: ConfigStore) -> Result<EngineHandle, PlatformEr
         .name("sofadec-engine".into())
         .spawn(move || {
             let mut engine = Engine::new(store, Box::new(sink), cmd_rx, ev_tx);
+            engine.set_desktop_factory(|| {
+                X11DesktopControl::connect().map(|c| Box::new(c) as Box<dyn DesktopControl>)
+            });
             engine.run();
         })
         .map_err(|e| PlatformError::Other(e.to_string()))?;
@@ -112,9 +116,9 @@ enum InternalEvent {
 
 pub struct Engine {
     store: ConfigStore,
-    router: Router,
-    gesture: GestureEngine,
-    executor: ActionExecutor<Box<dyn InputInjector>>,
+    pub(crate) router: Router,
+    pub(crate) gesture: GestureEngine,
+    pub(crate) executor: ActionExecutor<Box<dyn InputInjector>>,
     table: KeycodeTable,
     cmd_rx: mpsc::Receiver<EngineCommand>,
     ev_tx: Sender<EngineEvent>,
@@ -124,6 +128,7 @@ pub struct Engine {
     open_paths: HashMap<PathBuf, u64>,
     next_device_id: u64,
     voice_capture: Option<CaptureHandle>,
+    pub(crate) long_holds: HashMap<ButtonId, Action>,
 }
 
 impl Engine {
@@ -151,58 +156,25 @@ impl Engine {
             open_paths: HashMap::new(),
             next_device_id: 0,
             voice_capture: None,
+            long_holds: HashMap::new(),
         }
     }
 
-    fn emit(&self, event: EngineEvent) {
+    pub fn set_desktop_factory(
+        &mut self,
+        factory: impl FnMut() -> Result<Box<dyn DesktopControl>, PlatformError> + 'static,
+    ) {
+        self.executor.set_desktop_factory(factory);
+    }
+
+    pub(crate) fn emit(&self, event: EngineEvent) {
         let _ = self.ev_tx.try_send(event);
     }
 
-    fn report_error(&self, msg: impl Into<String>) {
+    pub(crate) fn report_error(&self, msg: impl Into<String>) {
         let msg = msg.into();
         tracing::warn!("{msg}");
         self.emit(EngineEvent::Error(msg));
-    }
-
-    fn release_all(&mut self) {
-        for effect in self.gesture.reset() {
-            if let GestureEffect::HoldEnd(_, action) = effect {
-                let _ = self.executor.hold_end(&action);
-            }
-        }
-    }
-
-    fn apply_effects(&mut self, effects: Vec<GestureEffect>) {
-        for effect in effects {
-            let result = match effect {
-                GestureEffect::Trigger(button, trigger) => {
-                    if let Some(action) = self.router.action_for(button, trigger) {
-                        let label = action.label();
-                        let res = self.executor.execute_trigger(&action);
-                        if res.is_ok() {
-                            tracing::debug!("action executed: {label}");
-                            self.emit(EngineEvent::ActionExecuted { button, label });
-                        }
-                        res
-                    } else {
-                        Ok(())
-                    }
-                }
-                GestureEffect::HoldStart(button, action) => {
-                    let label = action.label();
-                    let res = self.executor.hold_start(&action);
-                    if res.is_ok() {
-                        tracing::debug!("action executed: {label}");
-                        self.emit(EngineEvent::ActionExecuted { button, label });
-                    }
-                    res
-                }
-                GestureEffect::HoldEnd(_, action) => self.executor.hold_end(&action),
-            };
-            if let Err(e) = result {
-                self.report_error(e.to_string());
-            }
-        }
     }
 
     fn emit_profile(&self) {
@@ -388,6 +360,9 @@ impl Engine {
                             });
                         }
                         let now = event.at;
+                        if event.state == KeyState::Released {
+                            self.release_button(button);
+                        }
                         let effects = match event.state {
                             KeyState::Pressed => self.gesture.press(button, &self.router, now),
                             KeyState::Released => self.gesture.release(button, now),
@@ -424,6 +399,7 @@ impl Engine {
                             self.gesture.press(ButtonId::Mic, &self.router, now)
                         }
                         VoiceKeyEvent::Released => {
+                            self.release_button(ButtonId::Mic);
                             if let Some(voice) = &self.voice_capture {
                                 let _ = voice.sender().send(WorkerMsg::EndOfSpeech);
                             }

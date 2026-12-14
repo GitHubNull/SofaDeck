@@ -1,5 +1,7 @@
 pub mod action;
 pub mod atomic;
+pub mod backup;
+pub mod bundle;
 pub mod button;
 pub mod config;
 pub mod gesture;
@@ -8,7 +10,9 @@ pub mod profile;
 pub mod router;
 pub mod settings;
 
-pub use action::{Action, ActionError, MAX_COMPOSITE_STEPS};
+pub use action::{Action, ActionError, CloseMode, FocusMode, MAX_COMPOSITE_STEPS};
+pub use backup::{backup_config_dir, list_backups};
+pub use bundle::{BundleError, ConfigBundle, ImportOutcome, ProfileBundle};
 pub use button::{ButtonId, ButtonTrigger};
 pub use config::{ConfigError, ConfigStore};
 pub use gesture::{BindingLookup, GestureEffect, GestureEngine, GestureRecognizer};

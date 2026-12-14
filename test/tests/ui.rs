@@ -21,6 +21,13 @@ fn click_selector(cx: &mut gpui_kit::VisualTestContext, selector: &'static str) 
     draw(cx);
 }
 
+fn pump(cx: &mut gpui_kit::VisualTestContext) {
+    cx.cx.run_until_parked();
+    cx.background_executor.run_until_parked();
+    draw(cx);
+    cx.cx.run_until_parked();
+}
+
 fn init_window(
     cx: &mut TestAppContext,
     store: ConfigStore,
@@ -311,6 +318,77 @@ fn action_editor_select_and_save_persists_binding(cx: &mut TestAppContext) {
             .bindings
             .action_for(ButtonId::Mic, ButtonTrigger::SingleClick),
         Some(&Action::ContextMenu)
+    );
+}
+
+#[gpui_kit::test]
+fn long_press_editor_exposes_mouse_hold_but_single_click_hides_it(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let store = ConfigStore::new(dir.path().to_path_buf());
+    let (_view, cx) = init_window(cx, store.clone());
+    click_selector(cx, "tab-buttons");
+    click_selector(cx, "remote-key-Mic");
+
+    let long_selector: &'static str = Box::leak(
+        format!(
+            "edit-binding-{}",
+            binding_key_id(ButtonId::Mic, ButtonTrigger::LongPress)
+        )
+        .into_boxed_str(),
+    );
+    click_selector(cx, long_selector);
+    click_selector(cx, "action-preset-select");
+    // Index 22 is MouseLeftHold when long-press presets are visible.
+    let downs = std::iter::repeat_n("down", 22)
+        .collect::<Vec<_>>()
+        .join(" ");
+    cx.simulate_keystrokes(&format!("{downs} enter"));
+    cx.background_executor.run_until_parked();
+    draw(cx);
+    click_selector(cx, "dialog-ok");
+    cx.background_executor.run_until_parked();
+    draw(cx);
+
+    let saved = store.load_key_bindings().unwrap();
+    assert_eq!(
+        saved
+            .bindings
+            .action_for(ButtonId::Mic, ButtonTrigger::LongPress),
+        Some(&Action::MouseLeftHold)
+    );
+    assert!(
+        !saved
+            .bindings
+            .is_configured(ButtonId::Mic, ButtonTrigger::SingleClick)
+    );
+
+    // In single-click mode the 4 hold presets are filtered out, shifting index 22
+    // to CloseApplication::Current.
+    let single_selector: &'static str = Box::leak(
+        format!(
+            "edit-binding-{}",
+            binding_key_id(ButtonId::Mic, ButtonTrigger::SingleClick)
+        )
+        .into_boxed_str(),
+    );
+    click_selector(cx, single_selector);
+    click_selector(cx, "action-preset-select");
+    cx.simulate_keystrokes(&format!("{downs} enter"));
+    cx.background_executor.run_until_parked();
+    draw(cx);
+    click_selector(cx, "dialog-ok");
+    cx.background_executor.run_until_parked();
+    draw(cx);
+
+    let saved = store.load_key_bindings().unwrap();
+    assert_eq!(
+        saved
+            .bindings
+            .action_for(ButtonId::Mic, ButtonTrigger::SingleClick),
+        Some(&Action::CloseApplication {
+            mode: sofadec_core::CloseMode::Current,
+            target: None,
+        })
     );
 }
 
@@ -663,4 +741,113 @@ fn remote_diagram_icons_are_embedded_in_app_assets() {
             .unwrap_or_else(|e| panic!("failed to load {path}: {e}"));
         assert!(loaded.is_some(), "icon not embedded in AppAssets: {path}");
     }
+}
+
+#[gpui_kit::test]
+fn settings_export_then_import_bundle_reloads_bindings(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let store = ConfigStore::new(dir.path().join("cfg"));
+    let mut bindings = sofadec_core::KeyBindingsDoc::default();
+    bindings.bindings.set(
+        ButtonId::Back,
+        ButtonTrigger::SingleClick,
+        Some(Action::Escape),
+    );
+    store.save_key_bindings(&bindings).unwrap();
+    let exported = dir.path().join("exported.yaml");
+
+    let (view, cx) = init_window(cx, store.clone());
+    click_selector(cx, "tab-settings");
+    view.update(cx, |app, _| {
+        app.scroll.set_offset(gpui_kit::point(px(0.), px(-500.)));
+    });
+    draw(cx);
+    click_selector(cx, "export-bundle");
+    pump(cx);
+    cx.simulate_new_path_selection(|_| Some(exported.clone()));
+    pump(cx);
+    assert!(exported.is_file());
+    assert!(view.read_with(cx, |app, _| {
+        app.import_export_status
+            .as_deref()
+            .unwrap_or("")
+            .contains("已导出到")
+    }));
+
+    store
+        .save_key_bindings(&sofadec_core::KeyBindingsDoc::default())
+        .unwrap();
+    cx.update(|window, cx| {
+        view.update(cx, |app, cx| app.reload(window, cx));
+    });
+    assert_eq!(
+        view.read_with(cx, |app, _| app
+            .bindings
+            .bindings
+            .action_for(ButtonId::Back, ButtonTrigger::SingleClick)
+            .cloned()),
+        Some(Action::DeleteBackward)
+    );
+
+    click_selector(cx, "import-bundle");
+    pump(cx);
+    cx.simulate_path_prompt_response(|_| Some(vec![exported]));
+    pump(cx);
+    click_selector(cx, "dialog-ok");
+    pump(cx);
+
+    assert_eq!(
+        view.read_with(cx, |app, _| app
+            .bindings
+            .bindings
+            .action_for(ButtonId::Back, ButtonTrigger::SingleClick)
+            .cloned()),
+        Some(Action::Escape)
+    );
+    assert_eq!(sofadec_core::list_backups(store.root()).len(), 1);
+}
+
+#[gpui_kit::test]
+fn profiles_export_delete_and_import_single_profile(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let store = ConfigStore::new(dir.path().join("cfg"));
+    let mut profiles = sofadec_core::AppProfilesDoc::default();
+    profiles.profiles.push(sofadec_core::AppProfile {
+        id: "p-term".into(),
+        name: "终端".into(),
+        enabled: true,
+        match_exe: vec!["gnome-terminal".into()],
+        match_wm_class: vec![],
+        overrides: Default::default(),
+    });
+    store.save_profiles(&profiles).unwrap();
+    let exported = dir.path().join("term.yaml");
+
+    let (view, cx) = init_window(cx, store);
+    click_selector(cx, "tab-profiles");
+    click_selector(cx, "export-profile-0");
+    pump(cx);
+    cx.simulate_new_path_selection(|_| Some(exported.clone()));
+    pump(cx);
+    assert!(exported.is_file());
+
+    click_selector(cx, "delete-profile-0");
+    assert_eq!(view.read_with(cx, |app, _| app.profiles.profiles.len()), 0);
+
+    click_selector(cx, "import-profile");
+    pump(cx);
+    cx.simulate_path_prompt_response(|_| Some(vec![exported]));
+    pump(cx);
+    click_selector(cx, "dialog-ok");
+    pump(cx);
+
+    assert_eq!(
+        view.read_with(cx, |app, _| app
+            .profiles
+            .profiles
+            .iter()
+            .map(|p| p.id.clone())
+            .collect::<Vec<_>>()),
+        vec!["p-term".to_string()]
+    );
 }

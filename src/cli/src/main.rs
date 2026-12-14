@@ -40,6 +40,14 @@ enum Command {
     InjectTest,
     /// Print and initialize config files
     ConfigPath,
+    /// Export full config bundle (bindings, profiles, keycodes, settings) to a YAML file
+    Export { path: PathBuf },
+    /// Import full config bundle from YAML (backs up current config first)
+    Import { path: PathBuf },
+    /// Export a single app profile by id to a YAML file
+    ExportProfile { id: String, path: PathBuf },
+    /// Import a single app profile from YAML (upserts by id, backs up current config first)
+    ImportProfile { path: PathBuf },
 }
 
 fn ctrlc_flag() -> Arc<AtomicBool> {
@@ -64,6 +72,47 @@ fn main() -> anyhow::Result<()> {
         Command::Watch => cmd_watch(),
         Command::InjectTest => cmd_inject_test(),
         Command::ConfigPath => cmd_config_path(),
+        Command::Export { path } => {
+            let store = ConfigStore::user_default()?;
+            store.export_bundle(&path)?;
+            println!("Exported config bundle to {}", path.display());
+            Ok(())
+        }
+        Command::Import { path } => {
+            let store = ConfigStore::user_default()?;
+            let outcome = store.import_bundle(&path)?;
+            match outcome.backup_dir {
+                Some(dir) => println!(
+                    "Imported config bundle from {} (backup: {})",
+                    path.display(),
+                    dir.display()
+                ),
+                None => println!("Imported config bundle from {}", path.display()),
+            }
+            Ok(())
+        }
+        Command::ExportProfile { id, path } => {
+            let store = ConfigStore::user_default()?;
+            store.export_profile(&id, &path)?;
+            println!("Exported profile {id} to {}", path.display());
+            Ok(())
+        }
+        Command::ImportProfile { path } => {
+            let store = ConfigStore::user_default()?;
+            let outcome = store.import_profile(&path)?;
+            match (outcome.imported_profile, outcome.backup_dir) {
+                (Some(id), Some(dir)) => println!(
+                    "Imported profile {id} from {} (backup: {})",
+                    path.display(),
+                    dir.display()
+                ),
+                (Some(id), None) => {
+                    println!("Imported profile {id} from {}", path.display())
+                }
+                _ => unreachable!("import_profile always returns an id"),
+            }
+            Ok(())
+        }
     }
 }
 
@@ -228,5 +277,6 @@ fn cmd_config_path() -> anyhow::Result<()> {
         store.key_bindings_path().display()
     );
     println!("  app_profiles.yaml: {}", store.profiles_path().display());
+    println!("  settings.yaml: {}", store.settings_path().display());
     Ok(())
 }

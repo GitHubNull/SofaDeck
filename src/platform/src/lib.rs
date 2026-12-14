@@ -42,6 +42,8 @@ pub enum MouseButton {
     Left,
     Right,
     Middle,
+    Side,
+    Extra,
 }
 
 macro_rules! define_out_keys {
@@ -245,6 +247,25 @@ pub trait ActiveWindowTracker: Send {
     fn current(&self) -> Option<WindowIdentity>;
     /// Blocks until the active window changes, or returns None if the tracker stops.
     fn next_change(&mut self) -> Option<WindowIdentity>;
+}
+
+/// Window manager control port (X11 EWMH on Linux). Never force-kills clients.
+pub trait DesktopControl: Send {
+    fn close_active_window(&mut self) -> Result<(), PlatformError>;
+    fn close_windows_by_process(&mut self, process: &str) -> Result<(), PlatformError>;
+    fn warp_pointer(&mut self, x: i32, y: i32) -> Result<(), PlatformError>;
+}
+
+impl<T: DesktopControl + ?Sized> DesktopControl for Box<T> {
+    fn close_active_window(&mut self) -> Result<(), PlatformError> {
+        (**self).close_active_window()
+    }
+    fn close_windows_by_process(&mut self, process: &str) -> Result<(), PlatformError> {
+        (**self).close_windows_by_process(process)
+    }
+    fn warp_pointer(&mut self, x: i32, y: i32) -> Result<(), PlatformError> {
+        (**self).warp_pointer(x, y)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

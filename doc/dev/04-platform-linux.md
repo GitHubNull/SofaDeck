@@ -15,6 +15,8 @@
 | `tray.rs` | `spawn_tray_icon`（StatusNotifierItem，详见 [08](08-tray-and-autostart.md)） | `ksni 0.3.9` |
 | `autostart.rs` | `XdgAutoLaunch`（XDG autostart 桌面项，详见 [08](08-tray-and-autostart.md)） | `sofadec-core` |
 | `opener.rs` | `file_uri`、`file_manager_dest`、`show_items_args`、`show_recording_in_folder`（D-Bus `FileManager1.ShowItems` 打开目录并选中录音；Cinnamon 路由 `org.Nemo`，失败回退 `xdg-open`） | 仅 std（外部命令 `dbus-send` / `xdg-open`） |
+| `x11_actions.rs` | `X11DesktopControl`（`DesktopControl` trait）：向 `_NET_ACTIVE_WINDOW` 或按 `_NET_WM_PID`→`/proc/<pid>/comm` / `WM_CLASS` 匹配的窗口（上限 `CLOSE_WINDOWS_LIMIT = 10`）发送 `WM_DELETE_WINDOW` ClientMessage；`warp_pointer` 移动指针 | `x11rb 0.13` |
+| `single_instance.rs` | `acquire_default` / `acquire`、`InstanceGuard::{Primary, AlreadyRunning}`：基于 abstract unix socket `sofadec-<uid>-v1` 的单实例锁与 `show` 转发；Drop 自动释放并唤醒 accept 线程退出 | std (`std::os::linux::net::SocketAddrExt`)、`libc`、`async-channel` |
 
 ## 2. 设备识别与 evdev 独占捕获（`evdev_source.rs`）
 
@@ -71,7 +73,12 @@ device.grab()?; // 发出 EVIOCGRAB
 - `tap_combo(keys)`：按顺序按下所有键，再按逆序释放所有键，最后统一跟一个 `SYN_REPORT`。
 - `mouse_move(dx, dy)`：`REL_X` / `REL_Y` + `SYN_REPORT`。
 - `scroll(dx, dy)`：`REL_HWHEEL` / `REL_WHEEL` + `SYN_REPORT`（正值向上/向右滚动）。
-- `mouse_button(btn, state)`：`BTN_LEFT` (0x110) / `BTN_RIGHT` (0x111) / `BTN_MIDDLE` (0x112) + `SYN_REPORT`。
+- `mouse_button(btn, state)`：`BTN_LEFT` (0x110) / `BTN_RIGHT` (0x111) / `BTN_MIDDLE` (0x112) / `BTN_SIDE` (0x113) / `BTN_EXTRA` (0x114) + `SYN_REPORT`。鼠标 `BTN_*` 属于 EV_KEY 相对/绝对指针设备按钮，不受键盘 X11 键码 ≤247 限制，但必须在 `with_keys` 中注册。
+
+## 4.5 X11 窗口控制与单实例注意事项
+
+- **`WM_DELETE_WINDOW`**：构造 `ClientMessageEvent::new(32, win, wm_protocols, [wm_delete, 0, 0, 0, 0])`，以 `EventMask::NO_EVENT` 发送给目标窗口。发送前必须确认目标窗口的 `WM_PROTOCOLS` 支持 `WM_DELETE_WINDOW`；绝不发送 `SIGKILL` 或销毁窗口请求。
+- **单实例竞态处理**：`bind_addr` 返回 `AddrInUse` 时连接并发送 `show\n`，收到 `ok\n` 才返回 `AlreadyRunning`；若遇到 `ConnectionRefused`（旧实例恰好在 bind 与 connect 之间退出），最多重试 3 次重新 `bind_addr`。两者都无法确认时返回错误，由上层 fail-closed 退出。
 
 ## 4. X11 前台窗口追踪（`x11_window.rs`）
 

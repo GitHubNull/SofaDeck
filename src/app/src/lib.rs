@@ -10,6 +10,8 @@ use gpui_kit::{
     WindowOptions, application, px, size,
 };
 
+use sofadec_platform_linux::single_instance::{InstanceGuard, acquire_default};
+
 use crate::app::DeckApp;
 
 icon_assets!(RemoteIcons, [ArrowLeft, House, Power, VolumeX]);
@@ -34,6 +36,17 @@ impl AssetSource for AppAssets {
 
 pub fn run() {
     let start_minimized = std::env::args().any(|arg| arg == "--minimized");
+    let primary = match acquire_default() {
+        Ok(InstanceGuard::Primary(primary)) => primary,
+        Ok(InstanceGuard::AlreadyRunning) => {
+            tracing::info!("SofaDeck already running; asked existing window to show");
+            return;
+        }
+        Err(e) => {
+            eprintln!("无法确认单实例所有权，为避免重复独占遥控器已退出: {e}");
+            std::process::exit(1);
+        }
+    };
     application().with_assets(AppAssets).run(move |cx| {
         gpui_kit::init(cx);
         let bounds: Bounds<gpui_kit::Pixels> = Bounds::centered(None, size(px(980.), px(680.)), cx);
@@ -51,6 +64,7 @@ pub fn run() {
         };
         gpui_kit::open_window(options, cx, move |window, cx| {
             let view = cx.new(|cx| DeckApp::new_with_options(window, cx, start_minimized));
+            view.update(cx, |this, cx| this.attach_single_instance(primary, cx));
             let weak = view.downgrade();
             window.on_window_should_close(cx, move |window, cx| {
                 weak.update(cx, |this, cx| this.handle_close_request(window, cx))
