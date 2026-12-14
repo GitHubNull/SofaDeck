@@ -19,6 +19,7 @@ pub struct Utterance {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FinishedRoute {
     AsrDelivered,
+    VmicStreamed,
     WavFallback,
 }
 
@@ -92,6 +93,9 @@ impl VoiceRouting {
                 return FinishedRoute::AsrDelivered;
             }
             tracing::warn!("ASR utterance receiver closed; falling back to WAV");
+        }
+        if mode == VoiceMode::Vmic && self.vmic_tx.is_some() {
+            return FinishedRoute::VmicStreamed;
         }
         FinishedRoute::WavFallback
     }

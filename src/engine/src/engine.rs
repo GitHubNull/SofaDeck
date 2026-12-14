@@ -12,11 +12,13 @@ use sofadec_core::{
 };
 use sofadec_platform::{
     ActiveWindowTracker, DesktopControl, DeviceIdentity, InputInjector, InputSource, KeyState,
-    PlatformError, RawKeyEvent, VoiceCapture, VoiceCaptureEvent, WindowIdentity,
+    PlatformError, RawKeyEvent, TextInjector, VoiceCapture, VoiceCaptureEvent, WindowIdentity,
 };
 use sofadec_platform_linux::EvdevSource;
+use sofadec_platform_linux::asr::{AsrHandle, AsrOutcome};
 use sofadec_platform_linux::atvv::VoiceKeyEvent;
 use sofadec_platform_linux::atvv_mic::VoiceBridgeHandle;
+use sofadec_platform_linux::vmic::{VirtualMic, VirtualMicStatus};
 use sofadec_platform_linux::voice::{CaptureHandle, PcmChunk, Utterance};
 use sofadec_platform_linux::{
     KeycodeTable, UinputSink, X11DesktopControl, X11WindowTracker, find_remote_nodes,
@@ -53,12 +55,26 @@ pub fn retry_permission_denied<T>(
 pub enum EngineEvent {
     DeviceConnected(DeviceIdentity),
     DeviceLost(String),
-    ProfileSwitched { name: Option<String> },
+    ProfileSwitched {
+        name: Option<String>,
+    },
     WindowChanged(Option<WindowIdentity>),
-    ActionExecuted { button: ButtonId, label: String },
+    ActionExecuted {
+        button: ButtonId,
+        label: String,
+    },
     VoiceCapture(VoiceCaptureEvent),
-    VoiceModeChanged { button: ButtonId, mode: VoiceMode },
+    VoiceModeChanged {
+        button: ButtonId,
+        mode: VoiceMode,
+    },
     VoiceSessionState(VoiceSessionState),
+    VirtualMicStatus(VirtualMicStatus),
+    AsrText {
+        button: Option<ButtonId>,
+        text: String,
+        injected: bool,
+    },
     Error(String),
     Ready,
 }
@@ -109,13 +125,14 @@ pub fn spawn_linux_engine(store: ConfigStore) -> Result<EngineHandle, PlatformEr
     })
 }
 
-enum InternalEvent {
+pub(crate) enum InternalEvent {
     Hotplug,
     Raw { path: PathBuf, event: RawKeyEvent },
     DeviceGone(PathBuf),
     WindowChanged(Option<WindowIdentity>),
     Voice(VoiceKeyEvent),
     VoiceCapture(VoiceCaptureEvent),
+    AsrCompleted(AsrOutcome),
 }
 
 pub struct Engine {
@@ -126,7 +143,7 @@ pub struct Engine {
     table: KeycodeTable,
     cmd_rx: mpsc::Receiver<EngineCommand>,
     ev_tx: Sender<EngineEvent>,
-    internal_tx: mpsc::Sender<InternalEvent>,
+    pub(crate) internal_tx: mpsc::Sender<InternalEvent>,
     internal_rx: mpsc::Receiver<InternalEvent>,
     stop_flag: Arc<AtomicBool>,
     open_paths: HashMap<PathBuf, u64>,
@@ -138,6 +155,10 @@ pub struct Engine {
     pub(crate) voice_session: VoiceSessionCoordinator,
     pub(crate) vmic_tx: Option<mpsc::SyncSender<PcmChunk>>,
     pub(crate) asr_tx: Option<mpsc::Sender<Utterance>>,
+    pub(crate) vmic: Option<VirtualMic>,
+    pub(crate) asr: Option<AsrHandle>,
+    pub(crate) text_injector: Option<Box<dyn TextInjector>>,
+    pub(crate) text_injector_failed: bool,
 }
 
 impl Engine {
@@ -173,6 +194,10 @@ impl Engine {
             voice_session,
             vmic_tx: None,
             asr_tx: None,
+            vmic: None,
+            asr: None,
+            text_injector: None,
+            text_injector_failed: false,
         }
     }
 
@@ -300,6 +325,8 @@ impl Engine {
         );
         self.voice_capture = capture;
         self.voice_bridge = Some(bridge);
+        self.start_asr_pipeline();
+        self.reconcile_vmic();
         self.sync_voice_worker();
 
         let stop = self.stop_flag.clone();
@@ -340,6 +367,72 @@ impl Engine {
             .ok();
     }
 
+    fn handle_internal_event(&mut self, ev: InternalEvent) {
+        match ev {
+            InternalEvent::Hotplug => {
+                self.rescan_devices();
+            }
+            InternalEvent::Raw { path, event } => {
+                if let Some(button) = self.table.lookup(event.code) {
+                    tracing::debug!(
+                        "remote key button={button:?} code={} state={:?}",
+                        event.code,
+                        event.state
+                    );
+                    match event.state {
+                        KeyState::Pressed => {
+                            self.handle_button_edge(button, true, event.at);
+                        }
+                        KeyState::Released => {
+                            self.handle_button_edge(button, false, event.at);
+                        }
+                        KeyState::Repeat => {}
+                    }
+                } else if event.state == KeyState::Pressed {
+                    tracing::info!(
+                        "unmapped remote key code={} path={}",
+                        event.code,
+                        path.display()
+                    );
+                }
+            }
+            InternalEvent::DeviceGone(path) => {
+                if self.open_paths.remove(&path).is_some() {
+                    self.emit(EngineEvent::DeviceLost(path.display().to_string()));
+                }
+                self.handle_voice_device_gone();
+                self.release_all();
+            }
+            InternalEvent::Voice(event) => {
+                tracing::debug!("voice key via ATVV: {event:?}");
+                self.handle_button_edge(
+                    ButtonId::Mic,
+                    event == VoiceKeyEvent::Pressed,
+                    Instant::now(),
+                );
+            }
+            InternalEvent::VoiceCapture(event) => {
+                self.handle_voice_capture_event(event);
+            }
+            InternalEvent::AsrCompleted(outcome) => {
+                self.handle_asr_outcome(outcome);
+            }
+            InternalEvent::WindowChanged(win) => {
+                self.emit(EngineEvent::WindowChanged(win.clone()));
+                if self.router.set_window(win) {
+                    self.emit_profile();
+                }
+            }
+        }
+    }
+
+    #[doc(hidden)]
+    pub fn test_pump_internal(&mut self) {
+        while let Ok(ev) = self.internal_rx.try_recv() {
+            self.handle_internal_event(ev);
+        }
+    }
+
     pub fn run(&mut self) {
         self.start_watchers();
         self.emit(EngineEvent::Ready);
@@ -364,59 +457,8 @@ impl Engine {
             let effects = self.gesture.poll(now);
             self.apply_effects(effects);
 
-            match received {
-                Some(InternalEvent::Hotplug) => {
-                    self.rescan_devices();
-                }
-                Some(InternalEvent::Raw { path, event }) => {
-                    if let Some(button) = self.table.lookup(event.code) {
-                        tracing::debug!(
-                            "remote key button={button:?} code={} state={:?}",
-                            event.code,
-                            event.state
-                        );
-                        match event.state {
-                            KeyState::Pressed => {
-                                self.handle_button_edge(button, true, event.at);
-                            }
-                            KeyState::Released => {
-                                self.handle_button_edge(button, false, event.at);
-                            }
-                            KeyState::Repeat => {}
-                        }
-                    } else if event.state == KeyState::Pressed {
-                        tracing::info!(
-                            "unmapped remote key code={} path={}",
-                            event.code,
-                            path.display()
-                        );
-                    }
-                }
-                Some(InternalEvent::DeviceGone(path)) => {
-                    if self.open_paths.remove(&path).is_some() {
-                        self.emit(EngineEvent::DeviceLost(path.display().to_string()));
-                    }
-                    self.handle_voice_device_gone();
-                    self.release_all();
-                }
-                Some(InternalEvent::Voice(event)) => {
-                    tracing::debug!("voice key via ATVV: {event:?}");
-                    self.handle_button_edge(
-                        ButtonId::Mic,
-                        event == VoiceKeyEvent::Pressed,
-                        Instant::now(),
-                    );
-                }
-                Some(InternalEvent::VoiceCapture(event)) => {
-                    self.handle_voice_capture_event(event);
-                }
-                Some(InternalEvent::WindowChanged(win)) => {
-                    self.emit(EngineEvent::WindowChanged(win.clone()));
-                    if self.router.set_window(win) {
-                        self.emit_profile();
-                    }
-                }
-                None => {}
+            if let Some(ev) = received {
+                self.handle_internal_event(ev);
             }
 
             while let Ok(cmd) = self.cmd_rx.try_recv() {
@@ -436,6 +478,9 @@ impl Engine {
                     EngineCommand::Shutdown => {
                         self.release_all();
                         self.stop_flag.store(true, Ordering::Relaxed);
+                        self.vmic.take();
+                        self.asr.take();
+                        self.text_injector.take();
                         if let Some(voice) = &self.voice_capture {
                             voice.shutdown();
                         }

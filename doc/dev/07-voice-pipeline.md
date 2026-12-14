@@ -27,7 +27,9 @@ v1 的 ATVV 桥只转发语音键按下/松开事件；v2 在同一条 BlueZ D-B
                         收尾: 松手后等待最多 150ms 尾包排空窗口 → dsp.rs 去直流/隆隆声 + 辅音 EQ +
                         低架 + 自动响度均衡/降噪门限/软限幅 → noise.rs STFT 谱降噪 →
                         plosive.rs 喷麦/过载抑制 → deesser.rs 去齿音 → 峰值限幅 → 首尾淡化
-                        出口路由: mode=asr 且 ASR 接收端在线 → Utterance；否则回退 hound 原子写 WAV
+                        出口路由: mode=vmic 且 vmic 在线 → 实时流式输出（跳过落盘 DSP）；
+                                  mode=asr 且 ASR 在线 → Utterance → sherpa-onnx → X11 上屏；
+                                  否则回退 hound 原子写 WAV
                                               │ VoiceCaptureEvent（Saved / 静默 Discarded）
                                               ▼
                             Engine::handle_voice_capture_event → 复位锁存 → DeckApp 状态行
@@ -41,7 +43,7 @@ v1 的 ATVV 桥只转发语音键按下/松开事件；v2 在同一条 BlueZ D-B
 - **会话协调器（`engine/src/voice_session.rs`）**：`VoiceSessionCoordinator` 强制**单所有者互斥**（一个槽位按住/锁存期间，其他语音槽位的语音边沿被忽略，普通按键映射仍并行触发）。配置热更新若移除或修改了当前 owner 的槽位，立即 `End`；`Saved` / `Discarded` / `DeviceGone` 均复位锁存。状态变化（含 `Holding → Latched`）经 `EngineEvent::VoiceSessionState` 推送给 UI。
 - **出口路由（`voice/routing.rs`）**：
   - `fanout_chunk(&[i16], sample_rate)`：仅在样本非空且配置了 `vmic_tx`（`mpsc::SyncSender<PcmChunk>`）时 `try_send`；消费者滞后或断开只记 `debug` 并丢弃，绝不反压 ATVV 解码循环。
-  - `route_finished(button, mode, samples, sample_rate)`：当 `mode == Asr` 且 `asr_tx` 发送成功时返回 `FinishedRoute::AsrDelivered`（不落 WAV，发静默 `Discarded` 复位锁存）；否则返回 `WavFallback` 写出 WAV。
+  - `route_finished(button, mode, samples, sample_rate)`：当 `mode == Asr` 且 `asr_tx` 发送成功时返回 `FinishedRoute::AsrDelivered`（不落 WAV，发静默 `Discarded` 复位锁存）；当 `mode == Vmic` 且 `vmic_tx` 在线时返回 `FinishedRoute::VmicStreamed`（实时流已在 `fanout_chunk` 推送，跳过落盘 DSP 与 WAV）；否则返回 `WavFallback` 写出 WAV。虚拟声卡与离线 ASR 详见 [09 虚拟麦克风与本地语音识别](09-virtual-mic-and-asr.md)。
   - **在途会话路由不变量**：会话进行中收到 `WorkerMsg::UpdateRouting` 会暂存到 `pending_routing`，待 `finish_session` 完成后才生效。这保证用 `voice_mode_cycle` 结束一段锁存中的 ASR 会话时，本次语音仍投递给 ASR，而不会被中途切换降级成 WAV。
 - **终端事件契约**：`EndOfSpeech` 前没有任何音频包的空会话不产生任何事件；一旦发出过 `Started`，会话结束必定伴随 `Saved` 或 `Discarded`（空/短会话、被禁用中断、ASR 成功投递均为 `reason: ""` 的静默 `Discarded`，UI 不弹错误，仅用于引擎复位锁存）。
 - **语音模式切换（`Action::VoiceModeCycle`）**：`Engine::cycle_voice_mode` 解析目标槽位（请求键槽位 → 当前 owner → `Mic` → 首个启用槽位），复位锁存并结束在途会话，循环 `Record → Asr → Vmic` 后原子写入 `settings.yaml`、同步 worker 配置与路由，发出 `VoiceModeChanged`（UI 右下角通知）。该动作在 `Action::validate()` 中被禁止嵌套进 `Composite`。
@@ -131,6 +133,6 @@ GET_CAPS = 0a | 01 00 (请求 v1.0) | 00 (保留) | 03 (codec 位掩码: 8k|16k)
 - `settings.yaml` 的 `voice_slots` 控制各语音键的启停、出口模式与锁存；`voice_capture.enabled` 由 `normalize()` 自动维护。切换时 UI 发送 `EngineCommand::UpdateSettings`，引擎调用 `VoiceSessionCoordinator::update_settings`、`CaptureHandle::update_config` 与 `CaptureHandle::update_routing`（`Arc<AtomicBool>` + `WorkerMsg`，无需重启 worker 线程）。
 - 在「设备」页点击「重新加载配置」时，UI 与引擎都会重新读取 `settings.yaml`，因此手动修改 `voice_capture.output_dir` / `max_duration_secs` 也会即时生效。
 - 没有任何启用槽位时订阅仍保留，但 worker 入口直接丢弃 `Packet` 且不发 `Started`，开销接近零。
-- 测试分布在 `test/tests/voice.rs`、`test/tests/atvv.rs`、`test/tests/voice_gesture.rs` 与 `test/tests/voice_routing.rs`：锁存全边沿与 550ms 排他边界、双键互斥、配置迁移幂等与显式禁用保留、模式循环落盘往返、`voice_mode_cycle` fail-closed 与组合嵌套拒绝、fanout 背压丢弃、ASR/WAV 路由与在途路由保持、空/短会话零投递、最长时长截断、引擎级锁存 + `voice_mode_cycle` 收尾全链路，以及全部解码与 DSP 回归。
+- 测试分布在 `test/tests/voice.rs`、`test/tests/atvv.rs`、`test/tests/voice_gesture.rs`、`test/tests/voice_routing.rs`、`test/tests/vmic.rs`、`test/tests/asr_routing.rs` 与 `test/tests/x11_text.rs`：锁存全边沿与 550ms 排他边界、双键互斥、配置迁移幂等与显式禁用保留、模式循环落盘往返、`voice_mode_cycle` fail-closed 与组合嵌套拒绝、fanout 背压丢弃、ASR/Vmic/WAV 路由与在途路由保持、空/短会话零投递、最长时长截断、引擎级锁存 + `voice_mode_cycle` 收尾全链路、虚拟声卡 FIFO 回环与真实 PipeWire 生命周期、ASR 三源下载校验/worker 热更新/引擎上屏，以及全部解码与 DSP 回归。
 
-上一篇：[06 遥控器键码参考](06-keycodes.md) · 下一篇：[08 系统托盘与开机自启](08-tray-and-autostart.md)
+上一篇：[06 遥控器键码参考](06-keycodes.md) · 下一篇：[08 系统托盘与开机自启](08-tray-and-autostart.md) · 续篇：[09 虚拟麦克风与本地语音识别](09-virtual-mic-and-asr.md)

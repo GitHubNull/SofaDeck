@@ -1,6 +1,6 @@
 [package]
 name = "sofadec-cli"
-version = "0.4.1"
+version = "0.4.2"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -19,3 +19,4 @@ clap = { workspace = true }
 ctrlc = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
+hound = { workspace = true }

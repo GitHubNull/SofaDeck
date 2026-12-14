@@ -10,6 +10,7 @@ pub mod dsp;
 pub mod noise;
 pub mod plosive;
 pub mod reassemble;
+pub mod resample;
 pub mod routing;
 pub mod wav;
 
@@ -336,9 +337,7 @@ fn run_worker<F: Fn(VoiceCaptureEvent)>(
                         &routing,
                         &emit,
                     );
-                    if let Some(next) = pending_routing.take() {
-                        routing = next;
-                    }
+                    routing = pending_routing.take().unwrap_or(routing);
                 }
             }
             Ok(WorkerMsg::BeginSession { button, mode }) => {
@@ -456,7 +455,7 @@ fn finish_session<F: Fn(VoiceCaptureEvent)>(
     if active.samples.len() < SAMPLES_PER_DEFAULT_FRAME {
         tracing::debug!(
             samples = active.samples.len(),
-            "silently discarding short/empty voice session"
+            "discarding short/empty session"
         );
         emit(VoiceCaptureEvent::Discarded {
             reason: String::new(),
@@ -473,9 +472,14 @@ fn finish_session<F: Fn(VoiceCaptureEvent)>(
             tracing::warn!(?err, "failed to persist raw debug WAV");
         }
     }
-    postprocess(&mut active.samples, sample_rate);
+    // SenseVoice has its own acoustic frontend; only master audio bound for WAV.
+    let direct = (active.mode == VoiceMode::Vmic && routing.has_vmic())
+        || (active.mode == VoiceMode::Asr && routing.has_asr());
+    if !direct {
+        postprocess(&mut active.samples, sample_rate);
+    }
     if routing.route_finished(active.button, active.mode, &active.samples, sample_rate)
-        == FinishedRoute::AsrDelivered
+        != FinishedRoute::WavFallback
     {
         emit(VoiceCaptureEvent::Discarded {
             reason: String::new(),

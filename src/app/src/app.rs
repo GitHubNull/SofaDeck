@@ -1,15 +1,19 @@
+use std::sync::{Arc, atomic::AtomicBool};
+
+use gpui_kit::component::IndexPath;
 use gpui_kit::component::select::{SearchableVec, SelectEvent, SelectState};
-use gpui_kit::component::{ActiveTheme, IndexPath, WindowExt};
 use gpui_kit::*;
 use sofadec_core::{
     AppProfile, AppProfilesDoc, ButtonId, ConfigStore, KeyBindingsDoc, Router, SettingsDoc,
 };
 use sofadec_engine::{EngineCommand, EngineHandle, spawn_linux_engine};
 use sofadec_platform::{ActiveWindowTracker, DeviceIdentity, TrayIcon, WindowIdentity};
+use sofadec_platform_linux::asr::model::inspect_model;
 use sofadec_platform_linux::autostart::XdgAutoLaunch;
 use sofadec_platform_linux::single_instance::PrimaryInstance;
+use sofadec_platform_linux::vmic::VirtualMicStatus;
 
-use crate::pages;
+use crate::pages::asr_settings::AsrModelUiState;
 use crate::runtime::{init_autolaunch, reconcile_autolaunch, spawn_tray};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -52,10 +56,14 @@ pub struct DeckApp {
     pub last_action: Option<String>,
     pub recording_active: bool,
     pub voice_session_state: sofadec_engine::VoiceSessionState,
+    pub virtual_mic_status: VirtualMicStatus,
+    pub asr_model_state: AsrModelUiState,
+    pub last_asr_text: Option<String>,
     pub last_recording: Option<LastRecording>,
     pub errors: Vec<String>,
     pub import_export_status: Option<String>,
     pub(crate) pending_voice_mode_toast: Option<String>,
+    pub(crate) asr_download_cancel: Option<Arc<AtomicBool>>,
     pub tab: usize,
     pub scope: EditingScope,
     pub selected_button: ButtonId,
@@ -158,6 +166,15 @@ impl DeckApp {
             }) as RecordingOpener
         });
 
+        let virtual_mic_status = if settings.virtual_mic.enabled {
+            VirtualMicStatus::Running {
+                source_name: settings.virtual_mic.source_name.clone(),
+            }
+        } else {
+            VirtualMicStatus::Disabled
+        };
+        let asr_model_state =
+            AsrModelUiState::from_status(inspect_model(settings.asr.model_dir.as_deref()));
         let mut app = Self {
             store,
             bindings,
@@ -172,10 +189,14 @@ impl DeckApp {
             last_action: None,
             recording_active: false,
             voice_session_state: sofadec_engine::VoiceSessionState::Idle,
+            virtual_mic_status,
+            asr_model_state,
+            last_asr_text: None,
             last_recording: None,
             errors: Vec::new(),
             import_export_status: None,
             pending_voice_mode_toast: None,
+            asr_download_cancel: None,
             tab: 0,
             scope: EditingScope::Global,
             selected_button: ButtonId::Ok,
@@ -311,6 +332,15 @@ impl DeckApp {
             }
             if let Ok(mut s) = store.load_settings() {
                 reconcile_autolaunch(&mut s, self.autolaunch.as_ref());
+                self.virtual_mic_status = if s.virtual_mic.enabled {
+                    VirtualMicStatus::Running {
+                        source_name: s.virtual_mic.source_name.clone(),
+                    }
+                } else {
+                    VirtualMicStatus::Disabled
+                };
+                self.asr_model_state =
+                    AsrModelUiState::from_status(inspect_model(s.asr.model_dir.as_deref()));
                 self.settings = s;
             }
         }
@@ -357,134 +387,12 @@ impl DeckApp {
             state.set_selected_index(Some(IndexPath::new(selected)), window, cx);
         });
     }
-
-    fn render_device_status(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme();
-        let connected = !self.devices.is_empty();
-        let color = if connected { theme.green } else { theme.yellow };
-        let status = if !self.engine.is_some() {
-            "引擎未运行"
-        } else if connected {
-            "遥控器已连接（独占捕获中）"
-        } else {
-            "等待遥控器连接"
-        };
-        div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .child(div().w(px(8.)).h(px(8.)).rounded_full().bg(color))
-            .child(div().text_sm().child(status))
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(theme.muted_foreground)
-                    .child(format!(
-                        "当前布局: {}",
-                        self.active_profile.as_deref().unwrap_or("全局默认")
-                    )),
-            )
-    }
-
-    fn render_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        match self.tab {
-            0 => pages::device::render(self, cx).into_any_element(),
-            1 => pages::buttons::render(self, window, cx).into_any_element(),
-            2 => pages::profiles::render(self, cx).into_any_element(),
-            3 => pages::settings::render(self, cx).into_any_element(),
-            _ => pages::about::render(self, cx).into_any_element(),
-        }
-    }
 }
 
 pub fn scope_items(profiles: &[AppProfile]) -> Vec<String> {
     let mut items = vec!["全局默认".to_string()];
     items.extend(profiles.iter().map(|p| format!("布局: {}", p.name)));
     items
-}
-
-impl Render for DeckApp {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if let Some(msg) = self.pending_voice_mode_toast.take() {
-            window.push_notification(
-                gpui_kit::component::notification::Notification::new()
-                    .message(msg)
-                    .with_type(gpui_kit::component::notification::NotificationType::Info)
-                    .placement(gpui_kit::Anchor::BottomRight),
-                cx,
-            );
-        }
-        let theme = cx.theme().clone();
-        let content = self.render_page(window, cx);
-        let theme_colors = theme.colors;
-
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .bg(theme_colors.background)
-            .text_color(theme_colors.foreground)
-            .child(
-                div()
-                    .px_4()
-                    .py_2()
-                    .border_b_1()
-                    .border_color(theme_colors.border)
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_6()
-                            .child(
-                                div()
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_lg()
-                                    .text_color(theme_colors.primary)
-                                    .child("SofaDeck"),
-                            )
-                            .child(
-                                component::tab::TabBar::new("main-tabs")
-                                    .underline()
-                                    .selected_index(self.tab)
-                                    .children([
-                                        component::tab::Tab::new()
-                                            .label("设备")
-                                            .debug_selector(|| "tab-device".into()),
-                                        component::tab::Tab::new()
-                                            .label("按键映射")
-                                            .debug_selector(|| "tab-buttons".into()),
-                                        component::tab::Tab::new()
-                                            .label("应用布局")
-                                            .debug_selector(|| "tab-profiles".into()),
-                                        component::tab::Tab::new()
-                                            .label("设置")
-                                            .debug_selector(|| "tab-settings".into()),
-                                        component::tab::Tab::new()
-                                            .label("关于")
-                                            .debug_selector(|| "tab-about".into()),
-                                    ])
-                                    .on_click(cx.listener(|this, ix: &usize, _, cx| {
-                                        this.tab = *ix;
-                                        cx.notify();
-                                    })),
-                            ),
-                    )
-                    .child(self.render_device_status(cx)),
-            )
-            .child(
-                div().flex_1().overflow_hidden().child(
-                    div()
-                        .id("page-scroll")
-                        .size_full()
-                        .overflow_y_scroll()
-                        .track_scroll(&self.scroll)
-                        .child(content),
-                ),
-            )
-    }
 }
 
 impl Drop for DeckApp {

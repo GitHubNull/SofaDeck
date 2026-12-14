@@ -11,6 +11,8 @@ sudo apt update
 sudo apt install -y build-essential pkg-config libudev-dev libx11-dev libxkbcommon-dev libxkbcommon-x11-dev libssl-dev
 ```
 
+> **离线 ASR 静态库（v0.4.2 起）**：默认 `asr` feature 依赖 `sherpa-onnx =2.0.4`，首次构建会经 `build.rs` 从 GitHub Releases 下载预编译静态库（遵循 `HTTPS_PROXY`；也可用 `SHERPA_ONNX_ARCHIVE_DIR` 指向本地缓存包或 `SHERPA_ONNX_LIB_DIR` 指向预编译库目录）。不需要 ASR 时可加 `--no-default-features` 构建 `sofadec-platform-linux` / `sofadec-cli`（GUI 与引擎默认开启 `asr`）。虚拟麦克风运行时需要系统提供 `pactl`（PipeWire / PulseAudio，Linux Mint 默认自带）。
+
 ## 2. 安装 Rust 1.100.1
 
 仓库根目录包含 `rust-toolchain.toml`：

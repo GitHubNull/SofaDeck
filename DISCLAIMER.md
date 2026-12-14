@@ -31,4 +31,10 @@
 
 ## 6. 隐私说明
 
-本软件在本地运行，不包含任何遥测、数据收集或云端上传功能。所有按键映射、应用布局配置均保存在您的本地用户目录（`~/.config/sofadec/`）中。v1 版本不启用麦克风语音采集功能。
+本软件在本地运行，不包含任何遥测、数据收集或云端上传功能。所有按键映射、应用布局配置均保存在您的本地用户目录（`~/.config/sofadec/`）中。语音录音、虚拟声卡与本地语音识别均由用户显式开启，音频与识别文本仅在本地处理。
+
+## 7. 第三方组件与词库许可
+
+- **sherpa-onnx**（Apache License 2.0）：本地语音识别推理引擎，由 `k2-fsa/sherpa-onnx` 项目提供。
+- **SenseVoice** 语音识别模型：由 FunASR / ModelScope 社区发布，经 `csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17` 镜像分发，由用户按需下载至本地数据目录。
+- **拼音词库 `src/platform-linux/assets/asr_lexicon.txt`**：取自 `k2-fsa/sherpa-onnx` 的 `hr-files` 词表（上游源自 `pypinyin` / `cppjieba` 词典，采用 Apache-2.0 / MIT 许可），用于离线同音词纠正，随二进制内嵌分发，其著作权归原作者及贡献者所有。

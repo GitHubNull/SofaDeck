@@ -1,6 +1,8 @@
 pub mod about;
 mod action_params;
 mod action_presets;
+pub mod asr_corrections;
+pub mod asr_settings;
 pub mod buttons;
 pub mod device;
 pub mod import_export;

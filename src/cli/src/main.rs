@@ -13,6 +13,8 @@ use sofadec_platform_linux::{
     EvdevSource, KeycodeTable, UinputSink, X11WindowTracker, find_remote_nodes,
 };
 
+mod asr_cmd;
+
 #[derive(Parser)]
 #[command(
     name = "sofadec",
@@ -48,6 +50,26 @@ enum Command {
     ExportProfile { id: String, path: PathBuf },
     /// Import a single app profile from YAML (upserts by id, backs up current config first)
     ImportProfile { path: PathBuf },
+    /// Download and verify the local SenseVoice int8 ASR model (~228 MiB)
+    ModelDownload {
+        /// Custom model directory (defaults to ~/.local/share/sofadec/models/sense-voice-int8)
+        #[arg(long)]
+        dir: Option<PathBuf>,
+    },
+    /// Transcribe a WAV file offline with SenseVoice (never injects keystrokes)
+    AsrTest {
+        /// Path to a mono/stereo 16-bit PCM WAV file
+        wav: PathBuf,
+        /// Custom model directory (defaults to settings.yaml / app data dir)
+        #[arg(long)]
+        dir: Option<PathBuf>,
+        /// Recognition language hint (zh, en, ja, ko, yue, auto; defaults to settings.yaml)
+        #[arg(long)]
+        language: Option<String>,
+        /// Extra correction rule "from => to" (repeatable; merged with settings.yaml rules)
+        #[arg(long, value_name = "FROM => TO")]
+        correction: Vec<String>,
+    },
 }
 
 fn ctrlc_flag() -> Arc<AtomicBool> {
@@ -113,6 +135,13 @@ fn main() -> anyhow::Result<()> {
             }
             Ok(())
         }
+        Command::ModelDownload { dir } => asr_cmd::cmd_model_download(dir),
+        Command::AsrTest {
+            wav,
+            dir,
+            language,
+            correction,
+        } => asr_cmd::cmd_asr_test(wav, dir, language, correction),
     }
 }
 
@@ -232,6 +261,16 @@ fn cmd_run() -> anyhow::Result<()> {
                 }
                 EngineEvent::VoiceSessionState(state) => {
                     tracing::debug!(?state, "voice session state changed");
+                }
+                EngineEvent::VirtualMicStatus(status) => {
+                    println!("[vmic] {status:?}");
+                }
+                EngineEvent::AsrText {
+                    button,
+                    text,
+                    injected,
+                } => {
+                    println!("[asr] button={button:?} injected={injected}: {text}");
                 }
                 EngineEvent::Error(msg) => eprintln!("[error] {msg}"),
                 EngineEvent::Ready => tracing::info!("engine ready"),

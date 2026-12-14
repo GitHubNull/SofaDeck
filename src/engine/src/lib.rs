@@ -1,3 +1,4 @@
+mod asr;
 mod effects;
 mod engine;
 mod executor;

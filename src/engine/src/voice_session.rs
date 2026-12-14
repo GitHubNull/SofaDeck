@@ -5,6 +5,7 @@ use sofadec_core::{
     ButtonId, SettingsDoc, VoiceGestureDecision, VoiceGestureLatch, VoiceMode, VoiceSlotSettings,
 };
 use sofadec_platform::VoiceCaptureEvent;
+use sofadec_platform_linux::vmic::{VirtualMic, VirtualMicStatus};
 use sofadec_platform_linux::voice::WorkerMsg;
 use sofadec_platform_linux::voice::routing::{PcmChunk, Utterance, VoiceRouting};
 
@@ -211,10 +212,40 @@ impl Engine {
         }
     }
 
+    pub(crate) fn reconcile_vmic(&mut self) {
+        if self.settings.virtual_mic.enabled {
+            if self.vmic.is_some() {
+                return;
+            }
+            match VirtualMic::start(&self.settings.virtual_mic) {
+                Ok(vmic) => {
+                    let source_name = vmic.source_name().to_string();
+                    self.vmic_tx = Some(vmic.sender());
+                    self.vmic = Some(vmic);
+                    self.emit(EngineEvent::VirtualMicStatus(VirtualMicStatus::Running {
+                        source_name,
+                    }));
+                }
+                Err(err) => {
+                    self.vmic_tx = None;
+                    let msg = err.to_string();
+                    self.report_error(format!("虚拟麦克风启动失败: {msg}"));
+                    self.emit(EngineEvent::VirtualMicStatus(VirtualMicStatus::Failed(msg)));
+                }
+            }
+        } else if let Some(mut vmic) = self.vmic.take() {
+            vmic.stop();
+            self.vmic_tx = None;
+            self.emit(EngineEvent::VirtualMicStatus(VirtualMicStatus::Disabled));
+        }
+    }
+
     pub(crate) fn apply_settings(&mut self, mut settings: SettingsDoc) {
         settings.normalize();
         let effect = self.voice_session.update_settings(settings.clone());
         self.settings = settings;
+        self.reconcile_vmic();
+        self.sync_asr_settings();
         self.sync_voice_worker();
         self.apply_voice_effect(effect);
     }
@@ -333,6 +364,13 @@ impl Engine {
         bridge: sofadec_platform_linux::atvv_mic::VoiceBridgeHandle,
     ) {
         self.voice_bridge = Some(bridge);
+    }
+
+    #[doc(hidden)]
+    pub fn test_attach_vmic(&mut self, vmic: VirtualMic) {
+        self.vmic_tx = Some(vmic.sender());
+        self.vmic = Some(vmic);
+        self.sync_voice_worker();
     }
 
     #[doc(hidden)]

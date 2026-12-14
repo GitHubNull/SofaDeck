@@ -4,7 +4,7 @@ use gpui_kit::component::switch::Switch;
 use gpui_kit::*;
 
 use crate::app::DeckApp;
-use crate::pages::{import_export, voice_settings};
+use crate::pages::{asr_settings, import_export, voice_settings};
 
 pub fn render(app: &DeckApp, cx: &mut Context<DeckApp>) -> impl IntoElement {
     let theme = cx.theme();
@@ -114,6 +114,7 @@ pub fn render(app: &DeckApp, cx: &mut Context<DeckApp>) -> impl IntoElement {
                 ),
         )
         .child(voice_settings::render_card(app, cx))
+        .child(asr_settings::render_card(app, cx))
         .child(import_export::render_card(app, cx))
 }
 

@@ -6,6 +6,24 @@
 
 ## [Unreleased]
 
+## [0.4.2] - 2026-12-15
+
+### Added
+- **虚拟麦克风（`virtual_mic` / `vmic.rs`）**：开启后经 `pactl load-module module-pipe-source` 注册系统音源 `sofadec_mic`（16kHz / s16le / 单声道，模块 ID 支持 `u32`），私有 FIFO（`$XDG_RUNTIME_DIR/sofadec/mic.fifo`）由独立写线程以 `O_NONBLOCK` 打开并阻塞写入；`LinearResampler` 以 O(1) 状态将 8kHz/16kHz 实时流式重采样到 16kHz，跳过落盘 DSP 链直接输出，不写 WAV；退出/关闭时自动卸载模块并清理 FIFO。
+- **本地离线语音识别（SenseVoice，`platform-linux/src/asr/`）**：默认 `asr` feature 集成 `sherpa-onnx =2.0.4`（静态链接），支持中/英/日/韩/粤语与自动检测、1/2/4 线程、逆文本正则化（ITN）；模型（约 228.2 MB int8）按 `hf-mirror.com → ModelScope → HuggingFace` 三源下载，全程流式 SHA-256 校验 + `.part` 原子重命名，支持取消与本地代理（`HTTPS_PROXY` / `HTTP_PROXY`）。
+- **X11 Unicode 文字上屏（`x11_text.rs`）**：识别结果经 X11 空闲键码临时重映射（Unicode keysym `0x0100_0000 | codepoint`）+ XTEST 直接键入当前聚焦窗口，不占用剪贴板，退出自动还原键码；也可关闭上屏仅在通知与「最近识别」中查看；识别模型未就绪或虚拟麦克风未开启时自动回退保存 WAV。
+- **离线识别纠正规则（`asr/correct.rs`）**：内嵌 sherpa-onnx / pypinyin 拼音词库（66,395 词，纯 Rust 实现，零额外下载与运行时依赖），支持中文短语按拼音匹配所有同音词（如「复制没有问题 => 复测没有问题」同时命中「付制/附制没有问题」）、带/不带声调的拼音规则（`fu4ce => 复测`）及 ASCII 大小写不敏感替换；仅修改规则时热更新，不重建识别模型。设置页「识别纠正规则」对话框与 `sofadec asr-test --correction "原词 => 目标词"` 均可编辑验证。
+- **CLI 与设置页**：新增 `sofadec model-download`（下载/校验模型）与 `sofadec asr-test <wav>`（离线识别测试，不注入按键，自动读取 `settings.yaml` 规则）；设置页新增「虚拟麦克风」开关、「本地语音识别（SenseVoice）」卡片（模型下载/取消/校验/删除、语言/线程/ITN/上屏开关、识别纠正规则管理）及「最近识别」展示。
+
+### Changed
+- **语音识别延迟优化**：`asr` 出口在线时跳过落盘级 WAV 母带后处理链（谱降噪/响度归一/前视限幅等，debug 构建下每 4 秒音频可省约 0.57s、长句省 1.3–2.0s），原始解码 PCM 直送 SenseVoice；存在已启用的 ASR 槽位时在后台 worker 预热模型（省首次约 2.6s 懒加载）；X11 上屏将连续重映射合批发送（每 4 个空闲键码仅 1 次同步，减少 `MappingNotify` 风暴）；默认识别线程数由 2 调整为 4（4 秒音频解码约 90ms）。
+
+### Fixed
+- 修复 `ureq 3.6` 仅启用 `native-tls` 时默认 `TlsProvider` 仍为 `Rustls` 导致 HTTPS 请求运行时 panic 的问题（显式指定 `TlsProvider::NativeTls`）。
+- 修复 ASR worker 在 `recv_timeout` 中先收到语音包、后处理排队的 `UpdateSettings` 时用旧语言/旧参数识别的竞态（每个语音包识别前再次排空控制通道）。
+- **修复第二句起中文无法上屏（`X11 键盘映射没有空闲键码`）**：旧实现缓存首次键表并在退出时将键码清零，既污染了系统原有的 `XF86*` 多媒体键映射，又在唯一的空键码被占用后导致后续句子找不到空行。现改为每次上屏实时查询键表、按键状态与修饰键映射，优先用全零空行、不足时安全借用非修饰键且未按下的高位键码，每批输入后立即恢复原键码行，异常退出（`Drop`）亦按原值还原。
+- 无空闲 X11 键码时，纯 ASCII 识别文本仍可正常上屏（仅含需重映射的 Unicode 字符时才要求可借用的键码）。
+
 ## [0.4.1] - 2026-12-14
 
 ### Added
@@ -75,7 +93,8 @@
 - 基于 X11 前台窗口的应用布局自动切换（稀疏覆盖三态语义），`evdev` 独占捕获 + `uinput` 注入（键码 ≤247 校验）与蓝牙断连自动重抓。
 - ATVV GATT 桥接捕获语音键按下/松开事件（仅按键事件），四页 GPUI 设置界面与 42 项自动化测试。
 
-[Unreleased]: https://github.com/GitHubNull/SofaDeck/compare/v0.4.1...HEAD
+[Unreleased]: https://github.com/GitHubNull/SofaDeck/compare/v0.4.2...HEAD
+[0.4.2]: https://github.com/GitHubNull/SofaDeck/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/GitHubNull/SofaDeck/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/GitHubNull/SofaDeck/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/GitHubNull/SofaDeck/compare/v0.3.0...v0.3.1

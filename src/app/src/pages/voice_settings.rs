@@ -4,6 +4,7 @@ use gpui_kit::component::switch::Switch;
 use gpui_kit::*;
 use sofadec_core::{ButtonId, VoiceMode};
 use sofadec_engine::VoiceSessionState;
+use sofadec_platform_linux::vmic::VirtualMicStatus;
 
 use crate::app::DeckApp;
 
@@ -80,11 +81,70 @@ pub fn render_card(app: &DeckApp, cx: &mut Context<DeckApp>) -> impl IntoElement
             div()
                 .text_xs()
                 .text_color(theme.muted_foreground)
-                .child("短按（<550ms）锁存继续说话、再按一次结束；长按（≥550ms）松手即结束。语音识别与虚拟麦克风出口将在 v0.4.2 提供，当前自动回退为本地 WAV。"),
+                .child("短按（<550ms）锁存继续说话、再按一次结束；长按（≥550ms）松手即结束。虚拟麦不在线或 ASR 未就绪时自动回退保存 WAV。"),
         )
         .child(slot_list)
         .child(add_row)
+        .child(render_vmic_row(app, cx))
         .child(render_session_hint(app, cx))
+}
+
+fn render_vmic_row(app: &DeckApp, cx: &mut Context<DeckApp>) -> impl IntoElement {
+    let theme = cx.theme();
+    let status_text = match &app.virtual_mic_status {
+        VirtualMicStatus::Disabled => {
+            "开启后在系统中创建 SofaDeck 虚拟麦克风（pactl module-pipe-source），供会议/语音应用选择。".to_string()
+        }
+        VirtualMicStatus::Running { source_name } => format!(
+            "运行中：系统音源「{source_name}」（16kHz 单声道）。将语音槽位切到「虚拟麦克风」即可实时输出。"
+        ),
+        VirtualMicStatus::Failed(reason) => format!("启动失败：{reason}"),
+    };
+    let failed = matches!(app.virtual_mic_status, VirtualMicStatus::Failed(_));
+    div()
+        .pt_2()
+        .border_t_1()
+        .border_color(theme.border)
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap_4()
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .flex_1()
+                .min_w_0()
+                .child(
+                    div()
+                        .text_sm()
+                        .font_weight(FontWeight::MEDIUM)
+                        .child("虚拟麦克风"),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(if failed {
+                            theme.red
+                        } else {
+                            theme.muted_foreground
+                        })
+                        .child(status_text),
+                ),
+        )
+        .child(
+            div()
+                .debug_selector(|| "switch-virtual-mic-control".into())
+                .child(
+                    Switch::new("switch-virtual-mic")
+                        .accessibility_label("启用虚拟麦克风")
+                        .checked(app.settings.virtual_mic.enabled)
+                        .on_change(cx.listener(|this, checked: &bool, _, cx| {
+                            this.set_virtual_mic_enabled(*checked, cx);
+                        })),
+                ),
+        )
 }
 
 fn render_slot_row(

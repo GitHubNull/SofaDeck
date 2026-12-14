@@ -5,19 +5,19 @@
 ## 1. 项目目标与边界
 
 - **目标**：用 Rust + `gpui-kit` 复刻 MoteDeck 的核心功能，将 Google Chromecast Voice Remote 变成 PC 快捷键面板。
-- **当前里程碑**：v2 —— 支持本机 Linux Mint（X11 会话）。
-- **v2 范围**：单击/双击/长按手势、键盘组合键与鼠标模拟、按前台应用自动切换布局、版本化原子 YAML 配置（含 `settings.yaml`）、五页 GPUI 设置界面、语音键经 ATVV GATT 通道触发（按键事件）、ATVV 语音音频采集落 WAV（按住说话）、系统托盘与 XDG 开机自启。
-- **明确推迟**：ATVV 语音识别/文字输入、Windows/macOS 平台后端。这些**不要提前实现**。
-- **原则**：功能对齐即可，不照搬 MoteDeck（Python）的实现路径。
+- **当前里程碑**：v0.4.x —— 支持本机 Linux Mint（X11 会话）的 MoteDeck 功能复刻（批次 A–E 已落地，批次 F 电量/更新检查待做）。
+- **v0.4 范围**：单击/双击/长按手势、键盘组合键与鼠标模拟、按前台应用自动切换布局、版本化原子 YAML 配置（含 `settings.yaml`）、配置导入导出与备份、单实例唤起、五页 GPUI 设置界面、ATVV 语音键触发与音频采集落 WAV、多语音槽位与短按锁存、虚拟麦克风（PipeWire/PulseAudio `module-pipe-source`）、本地离线语音识别（SenseVoice）与 X11 Unicode 上屏、系统托盘与 XDG 开机自启。
+- **明确推迟 / 排除**：GATT 电量与更新检查（批次 F，v0.4.3）；Windows 生态（Quicker/OpenMexia/Vokie/TSF/驱动管理）、UIA 元素导航、小米多遥控器、Windows/macOS 平台后端。这些**不要提前实现**。
+- **原则**：功能对齐即可，不照搬 MoteDeck（Python）的实现路径。已定稿 DSP 链 `voice/{dsp,noise,plosive,deesser}.rs` 禁止修改。
 
 ## 2. 硬性目录规范（用户强制要求）
 
 1. **`src/`**：所有源码。Cargo workspace 成员必须位于 `src/<crate>` 下（`platform`、`core`、`platform-linux`、`engine`、`cli`、`app`）。
-2. **`test/`**：所有测试代码。集成测试与无头 UI 测试统一放在 `test/tests/*.rs`（crate 名 `sofadec-tests`），不要在各 crate 内散落大型测试文件。
+2. **`test/`**：所有测试代码。集成测试与无头 UI 测试统一放在 `test/tests/*.rs`（crate 名 `sofadec-tests`），不要在各 crate 内散落大型测试文件。所有源码/测试单文件不超过 500 行。
 3. **`script/`**：辅助脚本（udev 规则、安装脚本等）。
 4. **`doc/`**：文档按受众分目录、按由简入繁编号：
-   - `doc/usage/`：使用文档（`01-` 至 `06-`）。
-   - `doc/dev/`：面向人类的开发维护教程（`01-` 至 `08-`）。
+   - `doc/usage/`：使用文档（`01-` 至 `08-`）。
+   - `doc/dev/`：面向人类的开发维护教程（`01-` 至 `09-`）。
    - `doc/ai/`：面向 AI 代理的上下文与维护流程（`01-` 至 `03-`）。
 5. **`tmp/`**：截图、日志、一次性调试脚本等临时文件。`tmp/ref/MoteDeck` 是用户克隆的参考仓库，**严禁修改或删除**。
 6. **根目录**：仅保留 `README.md`、`AGENTS.md`、`LICENSE`、`DISCLAIMER.md` 及 Cargo/工具链配置。
@@ -29,7 +29,8 @@
   RUSTUP_DIST_SERVER=https://mirrors.ustc.edu.cn/rust-static rustup toolchain install 1.100.1 --profile minimal --component rustfmt,clippy
   ```
 - **`gpui-kit`**：精确锁定 `=0.13.0`（默认 `gpui-pre` 后端）。升级前必须全量回归 UI。
-- **关键 crate 版本**：`evdev 0.13`（注意 `KeyCode` / `EventSummary` API）、`x11rb 0.13`、`inotify 0.11`、`async-channel 2`、`directories 6`、`serde` / `serde_yaml 0.9`（配置仅 YAML，无 JSON 兼容）、`thiserror 2`、`ksni 0.3.9`（无默认 features，`blocking` + `async-io`）、`hound 3.5`。
+- **关键 crate 版本**：`evdev 0.13`（注意 `KeyCode` / `EventSummary` API）、`x11rb 0.13`（含 `xtest`）、`inotify 0.11`、`async-channel 2`、`directories 6`、`serde` / `serde_yaml 0.9`（配置仅 YAML，无 JSON 兼容）、`thiserror 2`、`ksni 0.3.9`（无默认 features，`blocking` + `async-io`）、`hound 3.5`、`sherpa-onnx =2.0.4`（默认 `asr` feature，静态链接）、`ureq 3.6`（`default-features = false, features = ["native-tls"]`）、`sha2 0.10`。
+  - **`ureq 3.6` 坑**：`TlsProvider::default()` 硬编码为 `Rustls`，仅开 `native-tls` 时必须显式设置 `.tls_config(TlsConfig::builder().provider(TlsProvider::NativeTls).build())`，否则 HTTPS 运行时 panic。
 
 ## 4. 不可破坏的设计不变量
 
@@ -38,7 +39,9 @@
 3. **稀疏覆盖（三态语义）**：应用布局中，槽位缺省表示“继承全局”，显式 `Action::Disabled` 表示“清除/屏蔽该键”。修改 `overlaid_with` 或 `Router` 时必须保持此语义。
 4. **手势时序**：双击窗口 300ms；长按阈值 550ms；长按触发后抑制单击；无次级手势的按键类动作按下即触发、松开释放（hold）；最长保持 10s 看门狗；鼠标移动长按重复间隔 50ms。
 5. **UI 线程安全**：GPUI 实体只能在 UI 线程更新。引擎通过 `async-channel` 向 UI 推送 `EngineEvent`，UI 通过 `std::sync::mpsc` 发送 `EngineCommand`；托盘命令同样经 `async-channel` 回到 UI 线程。对话框闭包中需先 `let entity = cx.entity();`，再用 `entity.update(cx, ...)`。
-6. **语音采集与按键并行**：语音键按下/松开照常驱动手势，同时 ATVV RX 音频包送入独立 `CaptureWorker`；`settings.yaml` 中 `voice_capture.enabled` 默认 `false`。录音收尾依赖 `Released` 与 600ms RX 静默超时双保险，空会话不落盘。
+6. **语音采集与按键并行**：语音键按下/松开照常驱动手势，同时 ATVV RX 音频包送入独立 `CaptureWorker`；`voice_capture.enabled` 镜像是否存在已启用 `voice_slots`。录音收尾依赖 `Released` 与 600ms RX 静默超时双保险，空会话不落盘；已发 `Started` 的会话必须以 `Saved` 或静默 `Discarded` 复位锁存。
+7. **语音出口降级与线程隔离**：`vmic` 实时分发必须 `try_send` 非阻塞（背压丢弃），未就绪回退 WAV；ASR worker 在处理每个语音包前必须再次排空 `ctrl_rx` 以防旧参数竞态；模型下载未经 SHA-256 校验绝不 rename 落盘。
+8. **X11 Unicode 上屏还原约束**：`x11_text.rs` 每次上屏实时查询键表，借用键码须排除修饰键、按下键与本句受保护键；每批及 `Drop` 必须恢复**原始 keysym 行**，严禁缓存旧键表或将键码清零（会毁掉系统 `XF86*` 映射并导致第二句无空闲键码）。
 
 ## 5. 常用命令
 

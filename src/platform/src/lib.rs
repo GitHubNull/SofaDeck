@@ -268,6 +268,17 @@ impl<T: DesktopControl + ?Sized> DesktopControl for Box<T> {
     }
 }
 
+/// Unicode text injection port (X11 keysym remapping + XTEST on Linux).
+pub trait TextInjector: Send {
+    fn type_text(&mut self, text: &str) -> Result<(), PlatformError>;
+}
+
+impl<T: TextInjector + ?Sized> TextInjector for Box<T> {
+    fn type_text(&mut self, text: &str) -> Result<(), PlatformError> {
+        (**self).type_text(text)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum VoiceCaptureEvent {
     Started,

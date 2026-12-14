@@ -28,6 +28,34 @@ fn pump(cx: &mut gpui_kit::VisualTestContext) {
     cx.cx.run_until_parked();
 }
 
+fn scroll_to_selector(
+    cx: &mut gpui_kit::VisualTestContext,
+    view: &gpui_kit::Entity<DeckApp>,
+    selector: &'static str,
+) {
+    for _ in 0..4 {
+        draw(cx);
+        let Some(bounds) = cx.debug_bounds(selector) else {
+            return;
+        };
+        let center_y = f32::from(bounds.origin.y) + f32::from(bounds.size.height) / 2.0;
+        if (90.0..620.0).contains(&center_y) {
+            return;
+        }
+        let (current, max_y) = view.read_with(cx, |app, _| {
+            (app.scroll.offset().y, app.scroll.max_offset().y)
+        });
+        let mut target = current - px(center_y - 300.0);
+        if target < -max_y {
+            target = -max_y;
+        }
+        view.update(cx, |app, _| {
+            app.scroll.set_offset(gpui_kit::point(px(0.), target));
+        });
+    }
+    draw(cx);
+}
+
 fn init_window(
     cx: &mut TestAppContext,
     store: ConfigStore,
@@ -671,19 +699,13 @@ fn settings_switches_persist_to_settings_yaml(cx: &mut TestAppContext) {
     assert!(initial.tray.close_to_tray);
     assert!(!initial.autolaunch.enabled);
 
-    view.update(cx, |app, _| {
-        app.scroll.set_offset(gpui_kit::point(px(0.), px(-2000.)));
-    });
-    draw(cx);
+    scroll_to_selector(cx, &view, "voice-add-mic");
     click_selector(cx, "voice-add-mic");
     let settings = store.load_settings().unwrap();
     assert!(settings.voice_capture.enabled);
     assert!(settings.voice_slots[&ButtonId::Mic].enabled);
 
-    view.update(cx, |app, _| {
-        app.scroll.set_offset(gpui_kit::point(px(0.), px(-2000.)));
-    });
-    draw(cx);
+    scroll_to_selector(cx, &view, "voice-slot-enable-mic-control");
     click_selector(cx, "voice-slot-enable-mic-control");
     let settings = store.load_settings().unwrap();
     assert!(!settings.voice_capture.enabled);
@@ -777,10 +799,7 @@ fn settings_export_then_import_bundle_reloads_bindings(cx: &mut TestAppContext) 
 
     let (view, cx) = init_window(cx, store.clone());
     click_selector(cx, "tab-settings");
-    view.update(cx, |app, _| {
-        app.scroll.set_offset(gpui_kit::point(px(0.), px(-500.)));
-    });
-    draw(cx);
+    scroll_to_selector(cx, &view, "export-bundle");
     click_selector(cx, "export-bundle");
     pump(cx);
     cx.simulate_new_path_selection(|_| Some(exported.clone()));
@@ -879,10 +898,7 @@ fn voice_slots_configure_persist_and_mode_cycle_toast(cx: &mut TestAppContext) {
     let store = ConfigStore::new(dir.path().to_path_buf());
     let (view, cx) = init_window(cx, store.clone());
     click_selector(cx, "tab-settings");
-    view.update(cx, |app, _| {
-        app.scroll.set_offset(gpui_kit::point(px(0.), px(-2000.)));
-    });
-    draw(cx);
+    scroll_to_selector(cx, &view, "voice-add-mic");
 
     click_selector(cx, "voice-add-mic");
     assert!(cx.debug_bounds("voice-add-mic").is_none());
@@ -899,10 +915,7 @@ fn voice_slots_configure_persist_and_mode_cycle_toast(cx: &mut TestAppContext) {
         }
     );
 
-    view.update(cx, |app, _| {
-        app.scroll.set_offset(gpui_kit::point(px(0.), px(-2000.)));
-    });
-    draw(cx);
+    scroll_to_selector(cx, &view, "voice-add-playpause");
     click_selector(cx, "voice-add-playpause");
     click_selector(cx, "voice-slot-mode-playpause-vmic");
     let settings = store.load_settings().unwrap();
@@ -912,10 +925,7 @@ fn voice_slots_configure_persist_and_mode_cycle_toast(cx: &mut TestAppContext) {
         VoiceMode::Vmic
     );
 
-    view.update(cx, |app, _| {
-        app.scroll.set_offset(gpui_kit::point(px(0.), px(-2000.)));
-    });
-    draw(cx);
+    scroll_to_selector(cx, &view, "voice-slot-remove-playpause");
     click_selector(cx, "voice-slot-remove-playpause");
     assert!(store.load_settings().unwrap().voice_capture.enabled);
 

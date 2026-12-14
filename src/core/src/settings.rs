@@ -47,6 +47,52 @@ impl Default for VoiceCaptureSettings {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct VirtualMicSettings {
+    pub enabled: bool,
+    pub source_name: String,
+}
+
+impl Default for VirtualMicSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            source_name: "sofadec_mic".to_string(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AsrCorrection {
+    pub from: String,
+    pub to: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AsrSettings {
+    pub language: String,
+    pub use_itn: bool,
+    pub num_threads: u32,
+    pub model_dir: Option<PathBuf>,
+    pub inject_text: bool,
+    pub corrections: Vec<AsrCorrection>,
+}
+
+impl Default for AsrSettings {
+    fn default() -> Self {
+        Self {
+            language: "zh".to_string(),
+            use_itn: true,
+            num_threads: 4,
+            model_dir: None,
+            inject_text: true,
+            corrections: Vec::new(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum VoiceMode {
@@ -92,6 +138,8 @@ pub struct SettingsDoc {
     pub autolaunch: AutolaunchSettings,
     pub voice_capture: VoiceCaptureSettings,
     pub voice_slots: BTreeMap<ButtonId, VoiceSlotSettings>,
+    pub virtual_mic: VirtualMicSettings,
+    pub asr: AsrSettings,
 }
 
 impl SettingsDoc {
@@ -117,6 +165,13 @@ impl SettingsDoc {
             );
         }
         self.voice_capture.enabled = self.voice_slots.values().any(|slot| slot.enabled);
+        for rule in &mut self.asr.corrections {
+            rule.from = rule.from.trim().to_string();
+            rule.to = rule.to.trim().to_string();
+        }
+        self.asr
+            .corrections
+            .retain(|rule| !rule.from.is_empty() && !rule.to.is_empty());
     }
 
     pub fn active_slot(&self, button: ButtonId) -> Option<VoiceSlotSettings> {

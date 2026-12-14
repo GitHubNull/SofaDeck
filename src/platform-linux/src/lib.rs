@@ -1,4 +1,6 @@
 #[cfg(target_os = "linux")]
+pub mod asr;
+#[cfg(target_os = "linux")]
 pub mod atvv;
 #[cfg(target_os = "linux")]
 pub mod atvv_mic;
@@ -17,9 +19,13 @@ pub mod tray;
 #[cfg(target_os = "linux")]
 mod uinput_sink;
 #[cfg(target_os = "linux")]
+pub mod vmic;
+#[cfg(target_os = "linux")]
 pub mod voice;
 #[cfg(target_os = "linux")]
 mod x11_actions;
+#[cfg(target_os = "linux")]
+pub mod x11_text;
 #[cfg(target_os = "linux")]
 mod x11_window;
 

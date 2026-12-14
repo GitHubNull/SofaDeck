@@ -1,6 +1,8 @@
 pub mod app;
 pub mod pages;
 mod runtime;
+mod view;
+mod voice_actions;
 
 use std::borrow::Cow;
 

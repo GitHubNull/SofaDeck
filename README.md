@@ -2,7 +2,7 @@
 
 把蓝牙电视遥控器变成电脑的快捷键面板。使用 **Rust + [GPUI Kit](https://github.com/longbridge/gpui-component)** 构建，功能参考 [MoteDeck](https://github.com/HZDavy/MoteDeck)。
 
-> **当前版本**：v0.4.1
+> **当前版本**：v0.4.2
 > **已支持平台**：Linux Mint / Ubuntu（X11 会话，如 Cinnamon）
 > **首发适配硬件**：Google Chromecast Voice Remote（USB VID:PID `18d1:9450` / `18d1:9451`）
 > **架构预留**：Windows、macOS 平台后端（`VoiceCapture`、`TrayIcon`、`AutoLaunch` 已在 Linux 落地）。
@@ -21,8 +21,10 @@
 - **单实例运行**：同一用户仅允许一个图形实例，重复启动自动唤起已最小化的主窗口。
 - **内核级独占捕获与注入**：通过 Linux `evdev`（`EVIOCGRAB`）直接读取遥控器，避免与桌面媒体键冲突；通过 `uinput` 注入虚拟键盘/鼠标事件。
 - **语音键触发（ATVV 桥接）**：Chromecast 语音键不走标准 HID 通道，SofaDeck 通过 ATVV GATT 私有通道自动握手并捕获按下/松开事件，可像普通按键一样绑定任意动作。
-- **多语音槽位与短按锁存（v0.4.1）**：可为「语音」或其他按键配置独立语音槽位（本地录音 / 语音识别 / 虚拟麦克风三种模式，后两者在 v0.4.2 接入前回退为 WAV）；支持短按（<550ms）锁存继续说话、再按一次结束，长按松手即停；`voice_mode_cycle` 动作可一键循环切换出口模式并落盘。
+- **多语音槽位与短按锁存（v0.4.1）**：可为「语音」或其他按键配置独立语音槽位（本地录音 / 语音识别 / 虚拟麦克风三种模式）；支持短按（<550ms）锁存继续说话、再按一次结束，长按松手即停；`voice_mode_cycle` 动作可一键循环切换出口模式并落盘。
 - **语音采集与本地 DSP**：订阅 ATVV RX 通道（`ab5e0003`，优先 `AcquireNotify`），协商 ATVV v1.0（回退 v0.4）并连续解码 IMA ADPCM；经去轰鸣/辅音 EQ/低架厚度/响度均衡、STFT 谱降噪、双路径喷麦与过载抑制、去齿音与前视限幅后落盘为本地 16kHz 单声道 WAV；与按键绑定并行，默认关闭。
+- **虚拟麦克风（v0.4.2）**：经 `pactl module-pipe-source` + 私有 FIFO 将遥控器麦克风变成系统音源 `sofadec_mic`（实时流式重采样至 16kHz，低延迟、不落盘 WAV），供会议软件、浏览器与 OBS 直接选用；退出自动卸载清理。
+- **本地离线语音识别与文字上屏（v0.4.2）**：内置 SenseVoice int8 模型（`sherpa-onnx`，三源镜像下载 + SHA-256 校验），支持中/英/日/韩/粤语离线识别；经 X11 Unicode 键码重映射直接上屏到当前窗口（不占用剪贴板），亦可仅弹通知；内置 6.6 万词纯 Rust 拼音纠正规则，可消除固定搭配的同音误识别；模型未就绪自动回退 WAV。
 - **系统托盘与开机自启（v2）**：基于纯 Rust `ksni`（StatusNotifierItem）实现托盘图标、关窗最小化与菜单退出；支持 XDG autostart 登录自启（`--minimized`）。
 - **蓝牙断连自动恢复**：基于 `inotify` 监听 `/dev/input`，遥控器休眠唤醒或重连后自动重新捕获。
 - **原子化 YAML 配置**：配置文件带版本号，采用临时文件 + `fsync` + `rename` 原子写入；未知动作类型自动降级为“禁用”（fail-closed），不会导致整个配置损坏。
@@ -80,6 +82,8 @@ cargo run -p sofadec-cli -- run
 | `sofadec config-path` | 打印并初始化用户配置目录 |
 | `sofadec export <path>` / `import <path>` | 导出 / 导入完整配置包（导入前自动备份） |
 | `sofadec export-profile <id> <path>` / `import-profile <path>` | 导出 / 导入单个应用布局 |
+| `sofadec model-download` | 下载并 SHA-256 校验本地 SenseVoice 离线识别模型 |
+| `sofadec asr-test <wav>` | 用本地模型离线识别指定 WAV（仅打印文本，不上屏） |
 
 ## 目录结构
 
@@ -95,8 +99,8 @@ SofaDeck/
 ├── test/                   # 集成测试与无头 UI 测试（sofadec-tests）
 ├── script/                 # udev 规则、模块配置与安装脚本
 ├── doc/
-│   ├── usage/              # 使用文档（由简入繁 01 → 06）
-│   ├── dev/                # 面向人类的开发维护教程（01 → 08）
+│   ├── usage/              # 使用文档（由简入繁 01 → 08）
+│   ├── dev/                # 面向人类的开发维护教程（01 → 09）
 │   └── ai/                 # 面向 AI 编程代理的维护文档（01 → 03 + handover/ 转交记录）
 └── tmp/                    # 临时文件与截图（不提交到版本库）
 ```
@@ -111,6 +115,7 @@ SofaDeck/
   - [05 语音采集（按住说话）](doc/usage/05-voice-capture.md)
   - [06 系统托盘与开机自启](doc/usage/06-tray-and-autostart.md)
   - [07 配置导入导出与备份](doc/usage/07-config-import-export.md)
+  - [08 虚拟麦克风与本地离线语音识别](doc/usage/08-virtual-mic-and-asr.md)
 - **开发维护教程（人类）**：
   - [01 开发环境搭建](doc/dev/01-getting-started.md)
   - [02 整体架构](doc/dev/02-architecture.md)
@@ -120,6 +125,7 @@ SofaDeck/
   - [06 遥控器键码参考](doc/dev/06-keycodes.md)
   - [07 语音音频采集管线](doc/dev/07-voice-pipeline.md)
   - [08 系统托盘与开机自启](doc/dev/08-tray-and-autostart.md)
+  - [09 虚拟麦克风与本地语音识别](doc/dev/09-virtual-mic-and-asr.md)
 - **AI 代理维护指引**：
   - [AGENTS.md](AGENTS.md)
   - [doc/ai/01-context.md](doc/ai/01-context.md) · [02-module-map.md](doc/ai/02-module-map.md) · [03-workflows.md](doc/ai/03-workflows.md)

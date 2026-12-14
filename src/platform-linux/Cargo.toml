@@ -1,9 +1,13 @@
 [package]
 name = "sofadec-platform-linux"
-version = "0.4.1"
+version = "0.4.2"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+
+[features]
+default = ["asr"]
+asr = ["dep:sherpa-onnx"]
 
 [target.'cfg(target_os = "linux")'.dependencies]
 sofadec-platform = { workspace = true }
@@ -21,3 +25,7 @@ ksni = { workspace = true }
 hound = { workspace = true }
 libc = { workspace = true }
 async-channel = { workspace = true }
+directories = { workspace = true }
+ureq = { workspace = true }
+sha2 = { workspace = true }
+sherpa-onnx = { workspace = true, optional = true }

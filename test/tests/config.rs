@@ -281,6 +281,39 @@ fn settings_roundtrip_and_partial_yaml_uses_defaults() {
 }
 
 #[test]
+fn asr_corrections_roundtrip_and_normalize() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = ConfigStore::new(dir.path().to_path_buf());
+    let mut settings = store.load_settings().unwrap();
+    assert!(settings.asr.corrections.is_empty());
+
+    settings.asr.corrections = vec![
+        sofadec_core::AsrCorrection {
+            from: "  复制没有问题  ".into(),
+            to: "  复测没有问题 ".into(),
+        },
+        sofadec_core::AsrCorrection {
+            from: "   ".into(),
+            to: "无效".into(),
+        },
+        sofadec_core::AsrCorrection {
+            from: "sofa deck".into(),
+            to: "".into(),
+        },
+    ];
+    settings.normalize();
+    assert_eq!(
+        settings.asr.corrections,
+        vec![sofadec_core::AsrCorrection {
+            from: "复制没有问题".into(),
+            to: "复测没有问题".into(),
+        }]
+    );
+    store.save_settings(&settings).unwrap();
+    assert_eq!(store.load_settings().unwrap(), settings);
+}
+
+#[test]
 fn settings_rejects_future_schema_and_malformed_yaml() {
     let dir = tempfile::tempdir().unwrap();
     let store = ConfigStore::new(dir.path().to_path_buf());

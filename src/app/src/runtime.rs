@@ -1,11 +1,12 @@
 use async_channel::Sender;
 use gpui_kit::*;
-use sofadec_core::{ButtonId, SettingsDoc, VoiceMode, VoiceSlotSettings};
-use sofadec_engine::{EngineCommand, EngineEvent};
+use sofadec_core::{ButtonId, SettingsDoc};
+use sofadec_engine::EngineEvent;
 use sofadec_platform::{AutoLaunch, TrayCommand, TrayIcon, VoiceCaptureEvent};
 use sofadec_platform_linux::autostart::XdgAutoLaunch;
 use sofadec_platform_linux::single_instance::PrimaryInstance;
 use sofadec_platform_linux::tray::spawn_tray_icon;
+use sofadec_platform_linux::vmic::VirtualMicStatus;
 
 use crate::app::{DeckApp, LastRecording, RecordingOpener};
 
@@ -140,6 +141,23 @@ impl DeckApp {
                 self.pending_voice_mode_toast =
                     Some(format!("{}：已切换为{}", button.label(), mode.label()));
             }
+            EngineEvent::VirtualMicStatus(status) => {
+                if matches!(status, VirtualMicStatus::Failed(_)) {
+                    self.settings.virtual_mic.enabled = false;
+                    if let Some(store) = &self.store {
+                        let _ = store.save_settings(&self.settings);
+                    }
+                }
+                self.virtual_mic_status = status;
+            }
+            EngineEvent::AsrText { text, injected, .. } => {
+                if !text.is_empty() {
+                    if !injected {
+                        self.pending_voice_mode_toast = Some(format!("识别结果：{text}"));
+                    }
+                    self.last_asr_text = Some(text);
+                }
+            }
             EngineEvent::Error(msg) => {
                 if !self.errors.contains(&msg) {
                     self.errors.push(msg);
@@ -205,67 +223,6 @@ impl DeckApp {
         self.set_voice_slot_enabled(ButtonId::Mic, enabled, cx);
     }
 
-    pub fn set_voice_slot_enabled(
-        &mut self,
-        button: ButtonId,
-        enabled: bool,
-        cx: &mut Context<Self>,
-    ) {
-        self.settings.voice_slots.entry(button).or_default().enabled = enabled;
-        self.sync_voice_settings(cx);
-    }
-
-    pub fn set_voice_slot_mode(
-        &mut self,
-        button: ButtonId,
-        mode: VoiceMode,
-        cx: &mut Context<Self>,
-    ) {
-        self.settings.voice_slots.entry(button).or_default().mode = mode;
-        self.sync_voice_settings(cx);
-    }
-
-    pub fn set_voice_slot_latch(&mut self, button: ButtonId, latch: bool, cx: &mut Context<Self>) {
-        self.settings.voice_slots.entry(button).or_default().latch = latch;
-        self.sync_voice_settings(cx);
-    }
-
-    pub fn add_voice_slot(&mut self, button: ButtonId, cx: &mut Context<Self>) {
-        self.settings.voice_slots.insert(
-            button,
-            VoiceSlotSettings {
-                enabled: true,
-                mode: VoiceMode::Record,
-                latch: true,
-            },
-        );
-        self.sync_voice_settings(cx);
-    }
-
-    pub fn remove_voice_slot(&mut self, button: ButtonId, cx: &mut Context<Self>) {
-        self.settings.voice_slots.remove(&button);
-        self.sync_voice_settings(cx);
-    }
-
-    fn sync_voice_settings(&mut self, cx: &mut Context<Self>) {
-        self.settings.normalize();
-        if let Some(engine) = &self.engine {
-            let _ = engine
-                .commands
-                .send(EngineCommand::UpdateSettings(self.settings.clone()));
-        }
-        self.persist_settings(cx);
-    }
-
-    pub fn recording_dir(&self) -> std::path::PathBuf {
-        if let Some(dir) = &self.settings.voice_capture.output_dir {
-            return dir.clone();
-        }
-        directories::ProjectDirs::from("io", "sofadec", "sofadec")
-            .map(|d| d.data_dir().join("recordings"))
-            .unwrap_or_else(|| std::path::PathBuf::from("recordings"))
-    }
-
     pub fn handle_close_request(&mut self, window: &mut Window, _cx: &mut Context<Self>) -> bool {
         if !self.quitting
             && self.settings.tray.enabled
@@ -281,6 +238,9 @@ impl DeckApp {
 
     pub fn shutdown_background(&mut self) {
         self.quitting = true;
+        if let Some(cancel) = self.asr_download_cancel.take() {
+            cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
         self.single_instance.take();
         if let Some(engine) = self.engine.take() {
             engine.shutdown();
@@ -290,7 +250,7 @@ impl DeckApp {
         }
     }
 
-    fn persist_settings(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn persist_settings(&mut self, cx: &mut Context<Self>) {
         if let Some(store) = &self.store
             && let Err(e) = store.save_settings(&self.settings)
         {

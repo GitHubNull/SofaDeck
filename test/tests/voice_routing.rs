@@ -13,7 +13,6 @@ use sofadec_platform::{
     InputInjector, KeyState, MouseButton, OutKey, PlatformError, VoiceCapture, VoiceCaptureEvent,
 };
 use sofadec_platform_linux::voice::adpcm::ImaAdpcmDecoder;
-use sofadec_platform_linux::voice::dsp::postprocess;
 use sofadec_platform_linux::voice::routing::{FinishedRoute, PcmChunk, Utterance, VoiceRouting};
 use sofadec_platform_linux::voice::{AudioEvent, CaptureHandle, WorkerMsg, spawn_capture_worker};
 
@@ -212,8 +211,7 @@ fn worker_fans_out_identical_stream_to_vmic_and_asr_without_wav() {
     })
     .unwrap();
 
-    let mut expected = send_v10_frames(&tx, 6, 240, 11);
-    postprocess(&mut expected, 16_000);
+    let expected = send_v10_frames(&tx, 6, 240, 11);
     tx.send(WorkerMsg::EndOfSpeech).unwrap();
 
     assert_eq!(
