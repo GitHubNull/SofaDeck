@@ -7,6 +7,8 @@ mod evdev_source;
 #[cfg(target_os = "linux")]
 mod keycode_table;
 #[cfg(target_os = "linux")]
+pub mod opener;
+#[cfg(target_os = "linux")]
 pub mod tray;
 #[cfg(target_os = "linux")]
 mod uinput_sink;

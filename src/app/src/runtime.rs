@@ -6,7 +6,7 @@ use sofadec_platform::{AutoLaunch, TrayCommand, TrayIcon, VoiceCaptureEvent};
 use sofadec_platform_linux::autostart::XdgAutoLaunch;
 use sofadec_platform_linux::tray::spawn_tray_icon;
 
-use crate::app::DeckApp;
+use crate::app::{DeckApp, LastRecording, RecordingOpener};
 
 pub(crate) fn init_autolaunch() -> Option<XdgAutoLaunch> {
     match XdgAutoLaunch::for_current_exe() {
@@ -94,11 +94,7 @@ impl DeckApp {
                 }
                 VoiceCaptureEvent::Saved { path, duration_ms } => {
                     self.recording_active = false;
-                    self.last_recording = Some(format!(
-                        "{}（{:.1} 秒）",
-                        path.display(),
-                        duration_ms as f64 / 1000.0
-                    ));
+                    self.last_recording = Some(LastRecording { path, duration_ms });
                 }
                 VoiceCaptureEvent::Discarded { reason } => {
                     self.recording_active = false;
@@ -115,6 +111,17 @@ impl DeckApp {
                 self.errors.clear();
             }
         }
+    }
+
+    pub fn open_last_recording(&self) {
+        if let (Some(recording), Some(opener)) = (&self.last_recording, &self.recording_opener) {
+            opener(&recording.path);
+        }
+    }
+
+    #[doc(hidden)]
+    pub fn set_recording_opener(&mut self, opener: RecordingOpener) {
+        self.recording_opener = Some(opener);
     }
 
     pub fn set_tray_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {

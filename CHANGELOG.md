@@ -4,6 +4,17 @@
 
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [0.3.1] - 2026-12-14
+
+### Added
+- **「最近录音」可点击直达**：设备页最近录音显示为蓝色链接，点击经 D-Bus `FileManager1.ShowItems` 在文件管理器中打开所在目录并**自动选中对应 WAV**；Cinnamon 下自动路由到窗口进程 `org.Nemo`（标准名由 `nemo-desktop` 桩进程持有，只开目录不选中），其他桌面走标准 `org.freedesktop.FileManager1`，失败回退 `xdg-open` 打开目录；打开动作在独立线程执行，不阻塞 UI。
+
+### Changed
+- **第七轮真机 DSP 调优（用户听感验收通过）**：去齿音分频 4.2kHz→2.8kHz（覆盖存在感 EQ 抬升的 2–4.2kHz 齿音，高频带最低增益 0.40→0.35）；喷麦抑制前视 8ms→16ms（513 抽头 FIR，覆盖 65Hz 检测群延迟），新增 0.5ms/0.3ms 亚快包络与快沿入口，全频/过载最低增益降至 0.16/0.14；句间门限改为 `min(1.8×P10, 0.40×P85)` + 二次向下扩张（最深 0.10→0.04）。9 组真机原始录音离线回放：顶轨（>24k）样本最多 1497→13、2–8kHz 齿音爆发峰值最多 −10.5dB、停顿底噪 P10 最多 1453→690。残余轻微破音确认为遥控器麦克风硬件上限，停止 DSP 迭代。
+
+### Fixed
+- 修复 Cinnamon 下点击最近录音只打开目录不选中文件的问题（两处根因：`nemo-desktop` 桩进程持有标准 FileManager1 名；`dbus-send` URI 参数缺少 `array:string:` 类型前缀导致 `Unknown type "file"` 静默失败）。
+
 ## [0.3.0] - 2026-12-14
 
 ### Added

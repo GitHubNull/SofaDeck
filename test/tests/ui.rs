@@ -606,6 +606,46 @@ fn settings_switches_persist_to_settings_yaml(cx: &mut TestAppContext) {
     assert!(store.load_settings().unwrap().autolaunch.enabled);
 }
 
+#[gpui_kit::test]
+fn device_recent_recording_link_reveals_saved_wav(cx: &mut TestAppContext) {
+    use std::cell::RefCell;
+    use std::path::PathBuf;
+    use std::rc::Rc;
+
+    use sofadec_platform::VoiceCaptureEvent;
+
+    let dir = tempfile::tempdir().unwrap();
+    let store = ConfigStore::new(dir.path().to_path_buf());
+    let (view, cx) = init_window(cx, store);
+
+    let opened: Rc<RefCell<Vec<PathBuf>>> = Rc::new(RefCell::new(Vec::new()));
+    view.update(cx, |app, _| {
+        let sink = opened.clone();
+        app.set_recording_opener(Box::new(move |path| {
+            sink.borrow_mut().push(path.to_path_buf());
+        }));
+    });
+
+    click_selector(cx, "tab-device");
+    draw(cx);
+    assert!(
+        cx.debug_bounds("last-recording-link").is_none(),
+        "no recording link before any capture is saved"
+    );
+
+    let wav = dir.path().join("recordings/rec-20261214-210000.wav");
+    view.update(cx, |app, cx| {
+        app.on_engine_event(EngineEvent::VoiceCapture(VoiceCaptureEvent::Saved {
+            path: wav.clone(),
+            duration_ms: 2_340,
+        }));
+        cx.notify();
+    });
+    click_selector(cx, "last-recording-link");
+
+    assert_eq!(opened.borrow().as_slice(), &[wav]);
+}
+
 #[test]
 fn remote_diagram_icons_are_embedded_in_app_assets() {
     use gpui_kit::AssetSource as _;

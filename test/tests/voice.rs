@@ -1133,6 +1133,21 @@ fn dsp_levels_quiet_speech_to_target_and_gates_pauses() {
         leading_pause_rms * 25.0 < speech_rms,
         "pause noise should be expanded down relative to speech: {leading_pause_rms} vs {speech_rms}"
     );
+
+    let mut inter_syllable = sine_wave(440.0, 180.0, sr as u32, sr);
+    let mut lcg = 0x9e37_79b9u32;
+    inter_syllable.extend((0..sr * 3 / 5).map(|_| {
+        lcg = lcg.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (((lcg >> 8) as f64 / 8_388_608.0 - 1.0) * 25.0).round() as i16
+    }));
+    inter_syllable.extend(sine_wave(440.0, 180.0, sr as u32, sr));
+    postprocess(&mut inter_syllable, sr as u32);
+    let mid_noise = rms(&inter_syllable[sr + 1_600..sr + 8_000]);
+    let voiced = rms(&inter_syllable[sr / 2..sr]);
+    assert!(
+        mid_noise < voiced * 0.12,
+        "inter-syllable noise must not pump up toward speech loudness: noise={mid_noise} speech={voiced}"
+    );
 }
 
 #[test]
@@ -1239,7 +1254,7 @@ fn dsp_suppresses_plosive_thump_and_air_burst() {
         "110 Hz vowel must not be ducked: in={vowel_in} out={vowel_out}"
     );
 
-    // Output is FIR-delayed by 127 samples; skip the 3 ms ducking attack.
+    // Output is FIR-delayed by 256 samples; skip the 1.5 ms ducking attack.
     let burst_win = sr as usize + 560..sr as usize + 2_080;
     let thump_out = tone_amplitude(&clip[burst_win.clone()], sr, 50.0);
     assert!(
@@ -1247,13 +1262,13 @@ fn dsp_suppresses_plosive_thump_and_air_burst() {
         "50 Hz plosive thump should be ducked by >17 dB: {thump_out}"
     );
 
-    // The output is delayed by 127 samples, so compare against the equally
+    // The output is delayed by 256 samples, so compare against the equally
     // delayed unducked reference (the full-strength early click, not the
     // decayed tail sitting at the same output indices in the input).
-    let click_win = sr as usize + 180..sr as usize + 300;
+    let click_win = sr as usize + 256..sr as usize + 376;
     let click_ref = click_win
         .clone()
-        .map(|i| if i >= 127 { before[i - 127] } else { 0 })
+        .map(|i| if i >= 256 { before[i - 256] } else { 0 })
         .map(|s| s.abs())
         .max()
         .unwrap_or(0);
@@ -1263,13 +1278,50 @@ fn dsp_suppresses_plosive_thump_and_air_burst() {
         "wideband air burst should be ducked by >=6 dB: {click_ref} -> {click_out}"
     );
 
-    // ~0.45 s after the burst the 120 ms smooth release is back within 5%.
+    // ~0.45 s after the burst the smooth release is back within 5%.
     let tail_win = sr as usize + 9_600..sr as usize + 11_200;
     let tail_in = rms(&before[tail_win.clone()]);
     let tail_out = rms(&clip[tail_win.clone()]);
     assert!(
         (tail_out - tail_in).abs() < tail_in * 0.05,
         "speech after the burst must fully recover: in={tail_in} out={tail_out}"
+    );
+}
+
+#[test]
+fn dsp_suppresses_short_plosive_front_before_it_exits_lookahead() {
+    let sr = 16_000u32;
+    let n = sr as usize * 2;
+    let mut clip: Vec<i16> = (0..n)
+        .map(|i| {
+            let t = i as f64 / f64::from(sr);
+            let pi = std::f64::consts::PI;
+            let v = (2.0 * pi * 113.0 * t).sin() * 400.0 + (2.0 * pi * 226.0 * t).sin() * 200.0;
+            v.round() as i16
+        })
+        .collect();
+    // 10 ms pressure pop right on top of a voiced syllable (slow sub-band
+    // baseline is already charged, so only the 16 ms lookahead + 0.5 ms fast
+    // envelope can duck the very first milliseconds).
+    let pop_start = sr as usize + 1_600;
+    for (offset, sample) in clip.iter_mut().skip(pop_start).take(160).enumerate() {
+        let t = offset as f64 / f64::from(sr);
+        let thump = (2.0 * std::f64::consts::PI * 55.0 * t).sin() * (-t / 0.004).exp() * 14_000.0;
+        *sample = (f64::from(*sample) + thump).round() as i16;
+    }
+    let before = clip.clone();
+    PopSuppressor::new(sr).process(&mut clip);
+
+    let front = pop_start + 256..pop_start + 416;
+    let in_peak = before[front.clone()]
+        .iter()
+        .map(|&s| s.abs())
+        .max()
+        .unwrap();
+    let out_peak = clip[front].iter().map(|&s| s.abs()).max().unwrap();
+    assert!(
+        i32::from(out_peak) * 2 < i32::from(in_peak),
+        "10 ms plosive front must already be ducked when exiting lookahead: {in_peak} -> {out_peak}"
     );
 }
 
@@ -1282,7 +1334,8 @@ fn dsp_deesser_softens_sibilance_without_ducking_vowels() {
             let t = i as f64 / f64::from(sr);
             let mut v = (2.0 * std::f64::consts::PI * 1_000.0 * t).sin() * 2_000.0;
             if (sr as usize..sr as usize + 1_600).contains(&i) {
-                v += (2.0 * std::f64::consts::PI * 5_500.0 * t).sin() * 9_000.0;
+                v += (2.0 * std::f64::consts::PI * 3_200.0 * t).sin() * 7_000.0
+                    + (2.0 * std::f64::consts::PI * 5_500.0 * t).sin() * 6_000.0;
             }
             v.round() as i16
         })
@@ -1290,14 +1343,16 @@ fn dsp_deesser_softens_sibilance_without_ducking_vowels() {
     let before = clip.clone();
     DeEsser::new(sr).process(&mut clip);
 
-    // Output is FIR-delayed by 63 samples; skip the 2 ms de-esser attack.
+    // Output is FIR-delayed by 64 samples; skip the 1 ms de-esser attack.
     let burst_win = sr as usize + 160..sr as usize + 1_600;
-    let sibilant_in = tone_amplitude(&before[burst_win.clone()], sr, 5_500.0);
-    let sibilant_out = tone_amplitude(&clip[burst_win.clone()], sr, 5_500.0);
-    assert!(
-        sibilant_out < sibilant_in * 0.75,
-        "5.5 kHz sibilant burst should be softened by >2.5 dB: {sibilant_in} -> {sibilant_out}"
-    );
+    for freq in [3_200.0, 5_500.0] {
+        let sibilant_in = tone_amplitude(&before[burst_win.clone()], sr, freq);
+        let sibilant_out = tone_amplitude(&clip[burst_win.clone()], sr, freq);
+        assert!(
+            sibilant_out < sibilant_in * 0.75,
+            "{freq} Hz sibilant burst should be softened by >2.5 dB: {sibilant_in} -> {sibilant_out}"
+        );
+    }
     let vowel_in = tone_amplitude(&before[burst_win.clone()], sr, 1_000.0);
     let vowel_out = tone_amplitude(&clip[burst_win], sr, 1_000.0);
     assert!(

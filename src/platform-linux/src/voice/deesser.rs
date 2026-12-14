@@ -1,16 +1,19 @@
-//! Dynamic de-esser softening harsh 4–8 kHz sibilant spikes.
+//! Dynamic de-esser softening harsh 2–8 kHz sibilant spikes.
 
 use super::dsp::{Envelope, convolve_fir, fir_lowpass, soft_limit};
 
 /// Absolute envelope floor for the high-band detector on the leveled signal.
-const HF_FLOOR: f64 = 600.0;
-/// Sibilant band must dominate the broadband envelope by this ratio to duck.
-const HF_RATIO: f64 = 0.35;
-const MIN_HF_GAIN: f64 = 0.40;
+const HF_FLOOR: f64 = 500.0;
+/// Entry ratio versus the broadband envelope (2–4 kHz sibilance after the
+/// 2.8 kHz presence boost carries most of the harsh energy, not just >4 kHz).
+const HF_RATIO: f64 = 0.40;
+/// Target high-band share of the broadband envelope once ducking.
+const TARGET_HF_RATIO: f64 = 0.45;
+const MIN_HF_GAIN: f64 = 0.35;
 
-/// Splits the signal with a linear-phase complementary FIR at 4.2 kHz and
-/// ducks only the high band while sibilance dominates, keeping the 2.8 kHz
-/// presence region and the voice body untouched.
+/// Splits the signal with a linear-phase complementary FIR at 2.8 kHz and
+/// ducks the high band while sibilance dominates, keeping the lower formants
+/// and the voice body untouched.
 pub struct DeEsser {
     taps: Vec<f64>,
     delay: usize,
@@ -21,16 +24,16 @@ pub struct DeEsser {
 
 impl DeEsser {
     pub fn new(sample_rate: u32) -> Self {
-        let taps = fir_lowpass(sample_rate, 4_200.0, 127);
+        let taps = fir_lowpass(sample_rate, 2_800.0, 129);
         let delay = taps.len() / 2;
         Self {
             taps,
             delay,
-            hf_env: Envelope::new(sample_rate, 0.002, 0.060),
-            full_env: Envelope::new(sample_rate, 0.002, 0.060),
+            hf_env: Envelope::new(sample_rate, 0.001, 0.050),
+            full_env: Envelope::new(sample_rate, 0.001, 0.050),
             gain: Envelope {
                 value: 1.0,
-                ..Envelope::new(sample_rate, 0.002, 0.090)
+                ..Envelope::new(sample_rate, 0.001, 0.080)
             },
         }
     }
@@ -65,7 +68,7 @@ impl DeEsser {
             let he = self.hf_env.step(hi.abs());
             let fe = self.full_env.step(delayed.abs());
             let target = if he > HF_FLOOR && he > HF_RATIO * fe {
-                (HF_RATIO * fe / (he + 1e-9)).clamp(MIN_HF_GAIN, 1.0)
+                (TARGET_HF_RATIO * fe / (he + 1e-9)).clamp(MIN_HF_GAIN, 1.0)
             } else {
                 1.0
             };

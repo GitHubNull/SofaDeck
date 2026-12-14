@@ -23,5 +23,6 @@
 | 01 | 2026-12-13 | [01-2026-12-13-v1-baseline.md](01-2026-12-13-v1-baseline.md) | v0.1.0 首个版本：42 测试全绿、clippy 零告警；四页 GPUI 界面 + 对话框保存修复；语音键经 ATVV GATT 桥接触发已真机验证；待观察蓝牙偶发瞬断与 `▣` 键码 |
 | 02 | 2026-12-13 | [02-2026-12-13-yaml-and-keycode-audit.md](02-2026-12-13-yaml-and-keycode-audit.md) | **v0.2.0**：配置迁移至 YAML（弃用 JSON 兼容，用户配置已转换）；实测定论 ▣=`KEY_TV`(377)→`tv` 槽位、164 无物理来源；ATVV 桥新增会话时长 WARN 日志；42 测试全绿 |
 | 03 | 2026-12-13 | [03-2026-12-13-v2-voice-tray-autostart.md](03-2026-12-13-v2-voice-tray-autostart.md) | **v0.3.0**（2026-12-14 发布）：语音 RX 重组 + IMA ADPCM 解码落 WAV（含六轮真机 DSP 调优）、SNI 系统托盘与关窗最小化、XDG 开机自启（`--minimized`）、设置页与 `settings.yaml`、示意图 ▣ 映射 `ButtonId::Tv` 与科技蓝高亮；92 测试全绿、clippy 零告警 |
+| 04 | 2026-12-14 | [04-2026-12-14-v2-voice-listening-acceptance.md](04-2026-12-14-v2-voice-listening-acceptance.md) | **v0.3.1**（2026-12-14 发布）：第七轮 DSP 用户听感验收定稿（残余破音=麦克风硬件上限，停止迭代）、最近录音链接经 `org.Nemo` ShowItems 打开目录并选中 WAV（Cinnamon 双进程坑 + `array:string:` 前缀）、蓝牙瞬断自动重附与适配器断电排查实证；98 测试全绿、clippy 零告警 |
 
 上一篇：[AI 03 标准维护工作流](../03-workflows.md) · 返回：[README](../../../README.md)

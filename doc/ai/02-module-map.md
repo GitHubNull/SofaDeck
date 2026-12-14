@@ -79,9 +79,10 @@ sofadec-cli (bin: sofadec)  sofadec-app (lib + bin: sofadec-app)
 
 - `evdev_source.rs`：`is_remote_device`、`sysfs_remote_identity(sysfs_root, path)`（免权限读取 `/sys/class/input/*/device/id/{vendor,product}` 识别无权限节点）、`find_remote_nodes() -> Result<Vec<_>, PlatformError>`（遍历 `/dev/input/event*`，遇遥控器 `EACCES` 返回 `PermissionDenied`）、`EvdevSource::open/release_grab`（`Drop` 自动 ungrab）、`watch_input_nodes(stop, on_change)`（监听 `CREATE | DELETE | ATTRIB | MOVE_*`，每批合并回调一次）。配套 udev 规则为 `script/61-sofadeck.rules`（必须早于 `73-seat-late.rules`）。
 - `atvv.rs`：语音键与音频 ATVV 桥。`spawn_voice_bridge(stop, emit, audio: Option<AudioSink>)`（常驻 `sofadec-atvv` 线程，current-thread tokio + `bluer`）、`parse_ctl_event(&[u8]) -> Option<VoiceKeyEvent>`（`0x08`→Pressed、`0x00|[0x00,0x02]`→Released）、`parse_caps_resp(&[u8]) -> Option<AtvvCaps>`（v1.0 优先，v0.x 回退补 `MIC_OPEN`/`MIC_CLOSE`）、`parse_audio_sync`；订阅经 `CharStream` 优先 `AcquireNotify`（EOF 空包视为断连），失败回退 `StartNotify`。协议细节见 `doc/dev/07-voice-pipeline.md`。
-- `voice/`（`mod.rs` / `reassemble.rs` / `adpcm.rs` / `dsp.rs` / `noise.rs` / `plosive.rs` / `deesser.rs` / `wav.rs`）：`spawn_capture_worker(cfg, default_output_dir, emit) -> CaptureHandle`（`sender() -> mpsc::Sender<WorkerMsg>`、`update_config(&VoiceCaptureSettings)`，实现 `VoiceCapture`）、`AudioEvent::{Caps, SessionStart, Sync, Packet}`、`WorkerMsg::{Audio, EndOfSpeech, UpdateConfig, Shutdown}`。v1.0 无头连续流跨帧解码（Sync 立即复位并丢弃残缺半帧），v0.4 134B 帧独立解码 257 样本；松手后 150ms 尾包排空 + 600ms RX 静默兜底收尾，空会话不落盘；落盘前经 `dsp::postprocess` 做 70Hz 去直流 + 85Hz 四阶高通（58Hz 哼声）、辅音存在感 EQ、220Hz 低架补厚度、自动响度均衡（连续语音防误门限）、句间降噪扩张、软限幅，再经 `noise.rs`（STFT Wiener 谱降噪，内置 radix-2 FFT）、`plosive.rs`（<65Hz 次低频 + 宽带过载双路径状态机闪避，前视线性相位分频）、`deesser.rs`（4.2kHz 互补分频动态去齿音）、`PeakLimiter`（24k 前视峰值限幅）与首尾淡化；`SOFADEC_DEBUG_RAW=1` 时把未处理原始 PCM 配对写入 `recordings/raw/` 供离线调参（`*::process_traced` 导出增益轨迹），`SOFADEC_NS_OFF=1` 关闭谱降噪做 A/B 对比。
+- `voice/`（`mod.rs` / `reassemble.rs` / `adpcm.rs` / `dsp.rs` / `noise.rs` / `plosive.rs` / `deesser.rs` / `wav.rs`）：`spawn_capture_worker(cfg, default_output_dir, emit) -> CaptureHandle`（`sender() -> mpsc::Sender<WorkerMsg>`、`update_config(&VoiceCaptureSettings)`，实现 `VoiceCapture`）、`AudioEvent::{Caps, SessionStart, Sync, Packet}`、`WorkerMsg::{Audio, EndOfSpeech, UpdateConfig, Shutdown}`。v1.0 无头连续流跨帧解码（Sync 立即复位并丢弃残缺半帧），v0.4 134B 帧独立解码 257 样本；松手后 150ms 尾包排空 + 600ms RX 静默兜底收尾，空会话不落盘；落盘前经 `dsp::postprocess` 做 70Hz 去直流 + 85Hz 四阶高通（58Hz 哼声）、辅音存在感 EQ、220Hz 低架补厚度、自动响度均衡（连续语音防误门限）、句间降噪扩张、软限幅，再经 `noise.rs`（STFT Wiener 谱降噪，内置 radix-2 FFT）、`plosive.rs`（<65Hz 次低频 + 宽带过载双路径状态机闪避，513 抽头 16ms 前视线性相位分频 + 0.5/0.3ms 亚快包络）、`deesser.rs`（2.8kHz 互补分频动态去齿音，覆盖存在感 EQ 抬升的 2–4.2kHz 齿音）、`PeakLimiter`（24k 前视峰值限幅）与首尾淡化；`SOFADEC_DEBUG_RAW=1` 时把未处理原始 PCM 配对写入 `recordings/raw/` 供离线调参（`*::process_traced` 导出增益轨迹），`SOFADEC_NS_OFF=1` 关闭谱降噪做 A/B 对比。
 - `tray.rs`：`spawn_tray_icon(on_command) -> Result<Box<dyn TrayIcon>, PlatformError>`（`ksni 0.3.9` blocking SNI；无 watcher 时返回 `DisplayUnavailable`；`shutdown` 幂等 `handle.shutdown().wait()`）。
 - `autostart.rs`：`XdgAutoLaunch::for_current_exe()` / `new(dir, exec, args)`，实现 `AutoLaunch`，原子写 `sofadec.desktop`（`Exec="<exe>" --minimized`）。
+- `opener.rs`：`file_uri(&Path)`（RFC 8089 百分号编码 `file://` URI，相对路径按 cwd 展开）、`file_manager_dest(desktop)`（`X-Cinnamon`/`Cinnamon` → `org.Nemo`，其余 → `org.freedesktop.FileManager1`）、`show_items_args(dest, uri)`（`dbus-send` 参数向量；URI 必须带 `array:string:` 类型前缀，否则 `Unknown type "file"` 退出码 1）、`show_recording_in_folder(&Path)`（独立线程调 `FileManager1.ShowItems` 打开目录并选中文件，失败回退 `xdg-open <父目录>`，不阻塞 UI）。**Cinnamon 坑**：标准名 `org.freedesktop.FileManager1` 由 `nemo-desktop`（桌面图标进程）持有，其 `ShowItems` 只 spawn `nemo <file>` 不选中；窗口进程 `org.Nemo` 实现同一接口且真选中，故按 `XDG_CURRENT_DESKTOP`/`XDG_SESSION_DESKTOP`/`DESKTOP_SESSION` 路由。
 - `uinput_sink.rs`：`UinputSink::new()`（创建设备后休眠 150ms），实现 `InputInjector`。
 - `x11_window.rs`：`is_wayland_session()`、`read_active_window(conn, root)`、`X11WindowTracker::connect()`。
 - `keycode_table.rs`：`KeycodeTable::builtin()` / `with_overrides(&BTreeMap<u16, ButtonId>)`、`out_key_code(OutKey) -> u16`、`MAX_X11_SAFE_EVDEV_CODE = 247`（经 `lib.rs` 公共导出）。内置表含真机实测码（`18d1:9450`）：方向 103/105/106/108、OK=`KEY_SELECT`(353) 与 `KEY_ENTER`(28)、播放/暂停=`KEY_PLAYPAUSE`(164)、静音 113、音量 114/115、返回 158、主页 172、TV 377、语音=`KEY_SEARCH`(217)、YouTube=`0x24c`(588)、Netflix=`0x24d`(589)。
@@ -117,7 +118,9 @@ sofadec-cli (bin: sofadec)  sofadec-app (lib + bin: sofadec-app)
     - `with_store(window, cx, store, start_engine)`：测试传 `start_engine = false`（不启动真实托盘/自启/引擎）。
     - `commit(window, cx)`：原子保存两个 YAML + 发送 `UpdateConfig` + 刷新 scope 下拉框。
     - `set_current_window(win)`：忽略 `process == "sofadec-app"`，维护 `last_external_window` 供“用当前窗口新建”预填。
-  - `runtime.rs`：托盘启动与 `TrayCommand` 消费、关窗拦截（`handle_close_request`）、自启开关、语音开关与 `shutdown_background()`。
+    - `LastRecording { path, duration_ms }`（`Display` 为“路径（x.x 秒）”）存于 `last_recording`；`RecordingOpener = Box<dyn Fn(&Path)>`（`#[doc(hidden)] pub` 别名）在 `start_engine = true` 时默认接 `opener::show_recording_in_folder`，无头测试为 `None`。
+  - `runtime.rs`：托盘启动与 `TrayCommand` 消费、关窗拦截（`handle_close_request`）、自启开关、语音开关与 `shutdown_background()`；`open_last_recording()` 经 `recording_opener` 打开最近录音，`set_recording_opener`（`#[doc(hidden)]`）供测试注入捕获闭包。
+  - `pages/device.rs`：设备状态/最近动作/错误提示；「最近录音」渲染为科技蓝可点击链接（`.id("last-recording-link")` + 同名 `debug_selector`，`Div` 必须 Stateful 才有 `on_click`；浅色 `#2563eb` / 深色 `#60a5fa`，勿用 `theme.link`——会回落到近黑 `primary`）。
   - `pages/settings.rs`：第 4 个业务页签（索引 3），托盘/关窗最小化/开机自启/语音录制四个 `Switch`。
   - `pages/buttons.rs`：`binding_key_id(button, trigger) -> u64`（`(button as u8 as u64) * 4 + trigger_ix`），`presets()`（`LazyLock<Vec<...>>`），动作编辑器对话框。
   - `pages/profiles.rs`：布局卡片列表、`open_profile_dialog`（`index == Some(usize::MAX)` 表示用当前外部窗口新建）。
@@ -133,8 +136,9 @@ sofadec-cli (bin: sofadec)  sofadec-app (lib + bin: sofadec-app)
 | `test/tests/keycodes.rs` | `/proc/bus/input/devices` 键位图解码与内置真机键码表契约 |
 | `test/tests/executor.rs` | Mock `InputInjector` 验证修饰键顺序、Hold 配对、Composite 步进 |
 | `test/tests/atvv.rs` | ATVV 控制通道字节 → 语音键事件映射、GET_CAPS_RESP 大端解析与非法帧拒绝 |
-| `test/tests/voice.rs` | IMA ADPCM 帧解码、20B 重组与重同步、WAV 原子落盘读回、worker 开关/动态配置/截断/空会话过滤 |
+| `test/tests/voice.rs` | 31 个测试：IMA ADPCM 帧解码、20B 重组与重同步、WAV 原子落盘读回、worker 开关/动态配置/截断/空会话过滤、DSP 高通/EQ/响度归一/停顿噪声门限/软限幅/峰值限幅、谱降噪、喷麦双路径（含 16ms 前视前沿抑制）、2–8kHz 去齿音、首尾淡化 |
+| `test/tests/opener.rs` | 4 个测试：`file://` URI 百分号编码（空格/中文/保留字符）、相对路径展开、Cinnamon → `org.Nemo` 路由、`dbus-send` ShowItems 参数（`array:string:` 前缀） |
 | `test/tests/autostart.rs` | XDG autostart 桌面项生成、Exec 转义、启停幂等与 tempdir 隔离 |
-| `test/tests/ui.rs` | 12 个无头 UI 测试（标签导航、外部窗口预填、对话框取消/保存持久化、布局与全局独立持久化、机身几何、D-pad 同心圆、圆形文字容纳、语音四点、物理键示意图覆盖、设置页开关落盘、图标内嵌） |
+| `test/tests/ui.rs` | 15 个无头 UI 测试（标签导航、外部窗口预填、对话框取消/保存持久化、布局与全局独立持久化、机身几何、D-pad 同心圆、圆形文字容纳、语音四点、物理键示意图覆盖、设置页开关落盘、图标内嵌、最近录音链接点击经注入 opener 打开 WAV） |
 
 上一篇：[AI 01 项目上下文与硬性约束](01-context.md) · 下一篇：[AI 03 标准维护工作流](03-workflows.md)

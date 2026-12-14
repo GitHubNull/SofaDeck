@@ -131,12 +131,12 @@ pub(crate) fn soft_limit(sample: f64) -> i16 {
 /// 3. Mild `[0.125, 0.75, 0.125]` low-pass tames near-Nyquist hiss (-2.5 dB @ 4 kHz).
 /// 4. +3.5 dB presence bell at 2.8 kHz restores consonant articulation.
 /// 5. 85th-percentile 20 ms frame RMS levels speech to `TARGET_SPEECH_RMS`
-///    (capped at +30 dB), with a noise-floor downward expander in pauses and
-///    a tanh soft limiter on loud syllables.
+///    (capped at +30 dB), with a quadratic downward expander in inter-syllable
+///    pauses and a tanh soft limiter on loud syllables.
 /// 6. [`super::noise::NoiseSuppressor`] removes stationary hum/hiss per STFT bin.
 /// 7. [`super::plosive::PopSuppressor`] ducks sub-65 Hz plosive bursts and
 ///    wideband overload blasts without touching deep-vowel fundamentals.
-/// 8. [`super::deesser::DeEsser`] softens harsh 4–8 kHz sibilant spikes.
+/// 8. [`super::deesser::DeEsser`] softens harsh 2–8 kHz sibilant spikes.
 /// 9. Look-ahead [`PeakLimiter`] catches residual rail spikes.
 /// 10. Raised-cosine edge fades hide press/release mechanical clunks.
 pub fn postprocess(samples: &mut [i16], sample_rate: u32) {
@@ -284,17 +284,17 @@ fn level_speech(samples: &mut [i16], sample_rate: u32) {
         sorted_levels[(sorted_levels.len() * 85) / 100].max(sorted_levels[sorted_levels.len() / 2]);
     let makeup_gain = (TARGET_SPEECH_RMS / active_level).clamp(1.0, MAX_MAKEUP_GAIN);
     // Never gate continuous speech when P10 approaches P85 (no true pauses).
-    let gate_threshold = (noise_floor * 2.0).min(active_level * 0.45);
+    let gate_threshold = (noise_floor * 1.8).min(active_level * 0.40);
 
     let mut previous_gain = makeup_gain;
     let mut frames = samples.chunks_exact_mut(frame_len);
     for (frame, &rms) in frames.by_ref().zip(&frame_levels) {
         let ratio = (rms / gate_threshold).min(1.0);
-        let target_gain = makeup_gain * (0.10 + 0.90 * ratio.powf(1.25));
+        let target_gain = makeup_gain * (0.04 + 0.96 * ratio.powf(2.0));
         let smoothing = if target_gain > previous_gain {
             0.45
         } else {
-            0.80
+            0.65
         };
         let gain = smoothing * previous_gain + (1.0 - smoothing) * target_gain;
         previous_gain = gain;

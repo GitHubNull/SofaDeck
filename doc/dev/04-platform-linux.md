@@ -14,6 +14,7 @@
 | `voice/` | `spawn_capture_worker`、`CaptureHandle`、`AudioEvent`、`reassemble` / `adpcm` / `wav`（详见 [07](07-voice-pipeline.md)） | `hound 3.5` |
 | `tray.rs` | `spawn_tray_icon`（StatusNotifierItem，详见 [08](08-tray-and-autostart.md)） | `ksni 0.3.9` |
 | `autostart.rs` | `XdgAutoLaunch`（XDG autostart 桌面项，详见 [08](08-tray-and-autostart.md)） | `sofadec-core` |
+| `opener.rs` | `file_uri`、`file_manager_dest`、`show_items_args`、`show_recording_in_folder`（D-Bus `FileManager1.ShowItems` 打开目录并选中录音；Cinnamon 路由 `org.Nemo`，失败回退 `xdg-open`） | 仅 std（外部命令 `dbus-send` / `xdg-open`） |
 
 ## 2. 设备识别与 evdev 独占捕获（`evdev_source.rs`）
 

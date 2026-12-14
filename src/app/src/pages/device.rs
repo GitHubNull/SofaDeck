@@ -6,6 +6,7 @@ use crate::app::DeckApp;
 
 pub fn render(app: &DeckApp, cx: &mut Context<DeckApp>) -> impl IntoElement {
     let theme = cx.theme();
+    let muted_foreground = theme.muted_foreground;
 
     let devices_view = if app.devices.is_empty() {
         div()
@@ -176,14 +177,10 @@ pub fn render(app: &DeckApp, cx: &mut Context<DeckApp>) -> impl IntoElement {
                     },
                     cx,
                 ))
-                .child(status_row(
-                    "最近录音",
-                    app.last_recording.clone().unwrap_or_else(|| "暂无".into()),
-                    cx,
-                )),
+                .child(recording_row(app, cx)),
         )
         .child(errors_view)
-        .child(div().text_xs().text_color(theme.muted_foreground).child(
+        .child(div().text_xs().text_color(muted_foreground).child(
             "提示：支持 X11 会话下的按键映射、手势与按应用布局；按住语音键录音请在“设置”页开启。",
         ))
         .child(div().hidden().child(IconName::Check))
@@ -200,6 +197,43 @@ fn status_row(label: &str, value: String, cx: &Context<DeckApp>) -> impl IntoEle
                 .w(px(80.))
                 .text_color(theme.muted_foreground)
                 .child(label.to_string()),
+        )
+        .child(div().flex_1().child(value))
+}
+
+fn recording_row(app: &DeckApp, cx: &mut Context<DeckApp>) -> impl IntoElement {
+    let theme = cx.theme();
+    let value: AnyElement = match &app.last_recording {
+        Some(recording) => {
+            let (color, hover_color) = if theme.is_dark() {
+                (rgb(0x60a5fa), rgb(0x93c5fd))
+            } else {
+                (rgb(0x2563eb), rgb(0x1d4ed8))
+            };
+            div()
+                .id("last-recording-link")
+                .debug_selector(|| "last-recording-link".into())
+                .cursor_pointer()
+                .text_color(color)
+                .hover(|s| s.text_color(hover_color).underline())
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.open_last_recording();
+                    cx.notify();
+                }))
+                .child(recording.to_string())
+                .into_any_element()
+        }
+        None => div().child("暂无").into_any_element(),
+    };
+    div()
+        .flex()
+        .gap_3()
+        .text_sm()
+        .child(
+            div()
+                .w(px(80.))
+                .text_color(theme.muted_foreground)
+                .child("最近录音"),
         )
         .child(div().flex_1().child(value))
 }

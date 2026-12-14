@@ -17,6 +17,26 @@ pub enum EditingScope {
     Profile(usize),
 }
 
+#[doc(hidden)]
+pub type RecordingOpener = Box<dyn Fn(&std::path::Path)>;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LastRecording {
+    pub path: std::path::PathBuf,
+    pub duration_ms: u64,
+}
+
+impl std::fmt::Display for LastRecording {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{}（{:.1} 秒）",
+            self.path.display(),
+            self.duration_ms as f64 / 1000.0
+        )
+    }
+}
+
 pub struct DeckApp {
     pub store: Option<ConfigStore>,
     pub bindings: KeyBindingsDoc,
@@ -30,7 +50,7 @@ pub struct DeckApp {
     pub last_external_window: Option<WindowIdentity>,
     pub last_action: Option<String>,
     pub recording_active: bool,
-    pub last_recording: Option<String>,
+    pub last_recording: Option<LastRecording>,
     pub errors: Vec<String>,
     pub tab: usize,
     pub scope: EditingScope,
@@ -40,6 +60,7 @@ pub struct DeckApp {
     pub(crate) tray: Option<Box<dyn TrayIcon>>,
     pub(crate) autolaunch: Option<XdgAutoLaunch>,
     pub(crate) window_handle: Option<AnyWindowHandle>,
+    pub(crate) recording_opener: Option<RecordingOpener>,
     pub(crate) quitting: bool,
 }
 
@@ -126,6 +147,11 @@ impl DeckApp {
             }
         }
         let window_handle = start_engine.then(|| window.window_handle());
+        let recording_opener = start_engine.then(|| {
+            Box::new(|path: &std::path::Path| {
+                sofadec_platform_linux::opener::show_recording_in_folder(path);
+            }) as RecordingOpener
+        });
 
         let mut app = Self {
             store,
@@ -150,6 +176,7 @@ impl DeckApp {
             tray: None,
             autolaunch,
             window_handle,
+            recording_opener,
             quitting: false,
         };
 
