@@ -19,8 +19,8 @@ use bluer::{DeviceEvent, DeviceProperty, Uuid};
 use futures_util::StreamExt;
 
 use crate::atvv_mic::{AtvvMicController, VoiceBridgeHandle, VoiceDeviceCommand};
+use crate::battery::{BatterySink, run_battery_probe};
 use crate::voice::AudioEvent;
-use crate::voice::adpcm::{MAX_FRAME_LEN, MIN_FRAME_LEN};
 
 const ATVV_SERVICE: Uuid = Uuid::from_u128(0xab5e0001_5a21_4f05_bc7d_af01f617b664);
 const ATVV_CHAR_TX: Uuid = Uuid::from_u128(0xab5e0002_5a21_4f05_bc7d_af01f617b664);
@@ -43,92 +43,9 @@ fn write_command() -> CharacteristicWriteRequest {
 }
 
 pub use crate::atvv_mic::{
-    mic_close_command, mic_keepalive_command, mic_open_command, parse_audio_start,
+    AtvvCaps, VoiceKeyEvent, mic_close_command, mic_keepalive_command, mic_open_command,
+    parse_audio_start, parse_audio_sync, parse_caps_resp, parse_ctl_event,
 };
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum VoiceKeyEvent {
-    Pressed,
-    Released,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct AtvvCaps {
-    pub version: u16,
-    pub codecs: u16,
-    pub frame_len: u16,
-    pub notify_len: u16,
-}
-
-impl AtvvCaps {
-    pub fn is_v10(&self) -> bool {
-        self.version >= 0x0100
-    }
-
-    /// Codec identifier used in v0.4 `MIC_OPEN` (`0x02` = 16 kHz, `0x01` = 8 kHz).
-    pub fn codec_id(&self) -> u8 {
-        if self.codecs & 0x0002 != 0 {
-            0x02
-        } else {
-            0x01
-        }
-    }
-}
-
-/// Maps a control-channel notification to a key event.
-/// `0x08` = START_SEARCH (button down); `0x00` = AUDIO_STOP (button up), with
-/// an optional reason byte in v1.0 (`[0x00, 0x02]` = HTT button release).
-pub fn parse_ctl_event(data: &[u8]) -> Option<VoiceKeyEvent> {
-    match data {
-        [0x08] => Some(VoiceKeyEvent::Pressed),
-        [0x00] | [0x00, 0x00 | 0x02] => Some(VoiceKeyEvent::Released),
-        _ => None,
-    }
-}
-
-/// Parses `AUDIO_SYNC` (`[0x0a, codec, seq(2, BE), predictor(2, BE), step_index]`).
-/// Returns `(seq, predictor, step_index)`.
-pub fn parse_audio_sync(data: &[u8]) -> Option<(u16, i16, u8)> {
-    if data.len() < 7 || data[0] != 0x0a || data[6] > 88 {
-        return None;
-    }
-    Some((
-        u16::from_be_bytes([data[2], data[3]]),
-        i16::from_be_bytes([data[4], data[5]]),
-        data[6],
-    ))
-}
-
-/// Parses `GET_CAPS_RESP` for both wire layouts:
-/// - v0.x: `[0x0b, ver(2), codecs(2, BE), frame_len(2, BE), notify_len(2, BE)]`
-/// - v1.0: `[0x0b, ver(2), codecs(1), interaction(1), frame_len(2, BE), ...]` (trailing bytes ignored)
-pub fn parse_caps_resp(data: &[u8]) -> Option<AtvvCaps> {
-    if data.len() < 7 || data[0] != 0x0b {
-        return None;
-    }
-    let version = u16::from_be_bytes([data[1], data[2]]);
-    let frame_len = u16::from_be_bytes([data[5], data[6]]);
-    if version >= 0x0100 {
-        if !(MIN_FRAME_LEN..=MAX_FRAME_LEN).contains(&usize::from(frame_len)) {
-            return None;
-        }
-        return Some(AtvvCaps {
-            version,
-            codecs: u16::from(data[3]),
-            frame_len,
-            notify_len: 0,
-        });
-    }
-    if data.len() < 9 || !(MIN_FRAME_LEN..=MAX_FRAME_LEN).contains(&usize::from(frame_len)) {
-        return None;
-    }
-    Some(AtvvCaps {
-        version,
-        codecs: u16::from_be_bytes([data[3], data[4]]),
-        frame_len,
-        notify_len: u16::from_be_bytes([data[7], data[8]]),
-    })
-}
 
 pub type AudioSink = Arc<dyn Fn(AudioEvent) + Send + Sync>;
 
@@ -188,10 +105,20 @@ impl CharStream {
     }
 }
 
+/// Cancels the per-session BAS probe task when the ATVV session ends.
+struct AbortTaskOnDrop(tokio::task::JoinHandle<()>);
+
+impl Drop for AbortTaskOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
 pub fn spawn_voice_bridge<F>(
     stop: Arc<AtomicBool>,
     emit: F,
     audio: Option<AudioSink>,
+    battery: Option<BatterySink>,
 ) -> VoiceBridgeHandle
 where
     F: Fn(VoiceKeyEvent) + Send + 'static,
@@ -210,7 +137,7 @@ where
                     return;
                 }
             };
-            rt.block_on(run(stop, emit, audio, cmd_rx));
+            rt.block_on(run(stop, emit, audio, battery, cmd_rx));
         });
     if let Err(e) = spawned {
         tracing::warn!("ATVV bridge: cannot spawn thread: {e}");
@@ -222,6 +149,7 @@ async fn run<F: Fn(VoiceKeyEvent)>(
     stop: Arc<AtomicBool>,
     emit: F,
     audio: Option<AudioSink>,
+    battery: Option<BatterySink>,
     cmd_rx: async_channel::Receiver<VoiceDeviceCommand>,
 ) {
     let session = match bluer::Session::new().await {
@@ -238,17 +166,16 @@ async fn run<F: Fn(VoiceKeyEvent)>(
             return;
         }
     };
-    let mut sessions = 0u32;
-    let mut caps: Option<AtvvCaps> = None;
+    let mut state = BridgeState::default();
     while !stop.load(Ordering::Relaxed) {
         if let Err(e) = listen_once(
             &adapter,
             &stop,
             &emit,
             audio.as_ref(),
+            battery.as_ref(),
             &cmd_rx,
-            &mut sessions,
-            &mut caps,
+            &mut state,
         )
         .await
         {
@@ -256,22 +183,39 @@ async fn run<F: Fn(VoiceKeyEvent)>(
                 tracing::debug!("ATVV bridge: {e}; retrying");
             }
         }
+        if let Some(sink) = &battery {
+            sink(None);
+        }
         tokio::time::sleep(RETRY_INTERVAL).await;
     }
 }
 
+#[derive(Default)]
+struct BridgeState {
+    sessions: u32,
+    caps: Option<AtvvCaps>,
+}
+
 async fn listen_once<F: Fn(VoiceKeyEvent)>(
     adapter: &bluer::Adapter,
-    stop: &AtomicBool,
+    stop: &Arc<AtomicBool>,
     emit: &F,
     audio: Option<&AudioSink>,
+    battery: Option<&BatterySink>,
     cmd_rx: &async_channel::Receiver<VoiceDeviceCommand>,
-    sessions: &mut u32,
-    caps: &mut Option<AtvvCaps>,
+    state: &mut BridgeState,
 ) -> Result<(), String> {
+    let BridgeState { sessions, caps } = state;
     let device = find_atvv_device(adapter)
         .await?
         .ok_or_else(|| "no connected ATVV remote found".to_string())?;
+    let _battery_guard = battery.map(|sink| {
+        AbortTaskOnDrop(tokio::spawn(run_battery_probe(
+            device.clone(),
+            stop.clone(),
+            sink.clone(),
+        )))
+    });
     let services = device
         .services()
         .await

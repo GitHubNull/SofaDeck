@@ -7,7 +7,91 @@
 
 use std::time::{Duration, Instant};
 
-use crate::atvv::AtvvCaps;
+use crate::voice::adpcm::{MAX_FRAME_LEN, MIN_FRAME_LEN};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VoiceKeyEvent {
+    Pressed,
+    Released,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AtvvCaps {
+    pub version: u16,
+    pub codecs: u16,
+    pub frame_len: u16,
+    pub notify_len: u16,
+}
+
+impl AtvvCaps {
+    pub fn is_v10(&self) -> bool {
+        self.version >= 0x0100
+    }
+
+    /// Codec identifier used in v0.4 `MIC_OPEN` (`0x02` = 16 kHz, `0x01` = 8 kHz).
+    pub fn codec_id(&self) -> u8 {
+        if self.codecs & 0x0002 != 0 {
+            0x02
+        } else {
+            0x01
+        }
+    }
+}
+
+/// Maps a control-channel notification to a key event.
+/// `0x08` = START_SEARCH (button down); `0x00` = AUDIO_STOP (button up), with
+/// an optional reason byte in v1.0 (`[0x00, 0x02]` = HTT button release).
+pub fn parse_ctl_event(data: &[u8]) -> Option<VoiceKeyEvent> {
+    match data {
+        [0x08] => Some(VoiceKeyEvent::Pressed),
+        [0x00] | [0x00, 0x00 | 0x02] => Some(VoiceKeyEvent::Released),
+        _ => None,
+    }
+}
+
+/// Parses `AUDIO_SYNC` (`[0x0a, codec, seq(2, BE), predictor(2, BE), step_index]`).
+/// Returns `(seq, predictor, step_index)`.
+pub fn parse_audio_sync(data: &[u8]) -> Option<(u16, i16, u8)> {
+    if data.len() < 7 || data[0] != 0x0a || data[6] > 88 {
+        return None;
+    }
+    Some((
+        u16::from_be_bytes([data[2], data[3]]),
+        i16::from_be_bytes([data[4], data[5]]),
+        data[6],
+    ))
+}
+
+/// Parses `GET_CAPS_RESP` for both wire layouts:
+/// - v0.x: `[0x0b, ver(2), codecs(2, BE), frame_len(2, BE), notify_len(2, BE)]`
+/// - v1.0: `[0x0b, ver(2), codecs(1), interaction(1), frame_len(2, BE), ...]` (trailing bytes ignored)
+pub fn parse_caps_resp(data: &[u8]) -> Option<AtvvCaps> {
+    if data.len() < 7 || data[0] != 0x0b {
+        return None;
+    }
+    let version = u16::from_be_bytes([data[1], data[2]]);
+    let frame_len = u16::from_be_bytes([data[5], data[6]]);
+    if version >= 0x0100 {
+        if !(MIN_FRAME_LEN..=MAX_FRAME_LEN).contains(&usize::from(frame_len)) {
+            return None;
+        }
+        return Some(AtvvCaps {
+            version,
+            codecs: u16::from(data[3]),
+            frame_len,
+            notify_len: 0,
+        });
+    }
+    if data.len() < 9 || !(MIN_FRAME_LEN..=MAX_FRAME_LEN).contains(&usize::from(frame_len)) {
+        return None;
+    }
+    Some(AtvvCaps {
+        version,
+        codecs: u16::from_be_bytes([data[3], data[4]]),
+        frame_len,
+        notify_len: u16::from_be_bytes([data[7], data[8]]),
+    })
+}
 
 /// Builds `MIC_OPEN`: `[0x0c, 0x00]` on v1.0, `[0x0c, 0x00, codec_id]` on v0.x.
 pub fn mic_open_command(caps: &AtvvCaps) -> Vec<u8> {

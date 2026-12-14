@@ -84,9 +84,10 @@ SofaDeck 采用 **“平台抽象 + 纯逻辑核心 + 运行时引擎 + 多前�
 | **设备读取线程** (`sofadec-evdev-N`) | 每个打开的设备一个线程，向 `internal_tx` 发送 `Raw` / `DeviceGone` | 阻塞在 `fetch_events()` 上读取原始按键 |
 | **热插拔线程** (`sofadec-hotplug`) | `inotify` 监听 `/dev/input`，向 `internal_tx` 发送 `Hotplug` | 蓝牙休眠唤醒后触发重新枚举与 `EVIOCGRAB` |
 | **窗口追踪线程** (`sofadec-x11`) | 阻塞等待 X11 `PropertyNotify`，向 `internal_tx` 发送 `WindowChanged` | 更新前台窗口并触发布局切换 |
-| **ATVV 桥线程** (`sofadec-atvv`) | BlueZ D-Bus GATT 通知，向 `internal_tx` 发送 `Voice` / `VoiceCapture` | 语音键事件转发、RX 音频包转发给采集 worker |
+| **ATVV 桥线程** (`sofadec-atvv`) | BlueZ D-Bus GATT 通知，向 `internal_tx` 发送 `Voice` / `VoiceCapture` / `BatteryLevel` | 语音键事件转发、RX 音频包转发给采集 worker；内嵌 BAS 电量探针任务 |
 | **语音采集线程** (`sofadec-voice`) | 接收 `WorkerMsg`（音频包/结束/关闭），回调 `VoiceCaptureEvent` | 20B→134B 重组、IMA ADPCM 解码、WAV 原子落盘 |
 | **托盘线程** (`ksni` blocking) | 回调非阻塞推入 `async_channel<TrayCommand>`，UI 线程消费 | SNI 托盘图标、菜单与 watcher 重连 |
+| **更新检查/下载线程** (`sofadec-update-*`，UI 按需拉起) | 经 `async_channel<UpdateWorkerMsg>` 回到 UI 线程 | GitHub Releases 查询与 `SHA256SUMS` 校验下载（详见 [10](10-battery-and-updates.md)） |
 
 **为什么命令通道需要 100ms 超时轮询？**
 引擎主循环在等待 `internal_rx` 时使用 `recv_timeout(100ms)`（无手势 deadline 时）。这样即使设备空闲、没有任何按键或窗口事件，`EngineCommand::UpdateConfig` / `UpdateSettings` / `Reconnect` / `Shutdown` 也能在最多 100ms 内被处理，保证 UI 修改即时生效。
@@ -102,7 +103,8 @@ SofaDeck 采用 **“平台抽象 + 纯逻辑核心 + 运行时引擎 + 多前�
 
 ## 6. v2 能力边界
 
-- **ATVV 语音采集（已实现）**：见 [07 语音音频采集管线](07-voice-pipeline.md)。当前仅落盘 WAV；若未来做语音识别，可在 `Action` 中新增语音动作类型（未知 `kind` 当前会 fail-closed 为 `Disabled`，保证配置前向兼容）。
+- **ATVV 语音采集（已实现）**：见 [07 语音音频采集管线](07-voice-pipeline.md)；多语音槽位、虚拟麦克风与本地离线 ASR 见 [09 虚拟麦克风与本地语音识别](09-virtual-mic-and-asr.md)。
 - **系统托盘与自启（已实现）**：见 [08 系统托盘与开机自启](08-tray-and-autostart.md)。
+- **遥控器电量与检查更新（已实现）**：见 [10 遥控器电量与检查更新](10-battery-and-updates.md)。
 
 上一篇：[01 开发环境搭建](01-getting-started.md) · 下一篇：[03 核心手势与映射逻辑](03-core-gesture.md)

@@ -39,10 +39,9 @@ pub fn retry_permission_denied<T>(
 ) -> Result<T, PlatformError> {
     let mut retries = 0;
     loop {
+        let retryable = retries < UDEV_ACL_MAX_RETRIES && !stop.load(Ordering::Relaxed);
         match f() {
-            Err(PlatformError::PermissionDenied(_))
-                if retries < UDEV_ACL_MAX_RETRIES && !stop.load(Ordering::Relaxed) =>
-            {
+            Err(PlatformError::PermissionDenied(_)) if retryable => {
                 retries += 1;
                 std::thread::sleep(UDEV_ACL_RETRY_INTERVAL);
             }
@@ -70,6 +69,7 @@ pub enum EngineEvent {
     },
     VoiceSessionState(VoiceSessionState),
     VirtualMicStatus(VirtualMicStatus),
+    BatteryLevel(Option<u8>),
     AsrText {
         button: Option<ButtonId>,
         text: String,
@@ -132,6 +132,7 @@ pub(crate) enum InternalEvent {
     WindowChanged(Option<WindowIdentity>),
     Voice(VoiceKeyEvent),
     VoiceCapture(VoiceCaptureEvent),
+    BatteryLevel(Option<u8>),
     AsrCompleted(AsrOutcome),
 }
 
@@ -287,13 +288,11 @@ impl Engine {
                 loop {
                     match source.next_event() {
                         Ok(event) => {
-                            if tx
-                                .send(InternalEvent::Raw {
-                                    path: path.clone(),
-                                    event,
-                                })
-                                .is_err()
-                            {
+                            let ev = InternalEvent::Raw {
+                                path: path.clone(),
+                                event,
+                            };
+                            if tx.send(ev).is_err() {
                                 break;
                             }
                         }
@@ -313,6 +312,7 @@ impl Engine {
         let stop = self.stop_flag.clone();
         let tx = self.internal_tx.clone();
         let voice_tx = self.internal_tx.clone();
+        let battery_tx = self.internal_tx.clone();
         let (capture, bridge) = start_voice_pipeline(
             &self.store,
             stop,
@@ -321,6 +321,9 @@ impl Engine {
             },
             move |event| {
                 let _ = voice_tx.send(InternalEvent::VoiceCapture(event));
+            },
+            move |level| {
+                let _ = battery_tx.send(InternalEvent::BatteryLevel(level));
             },
         );
         self.voice_capture = capture;
@@ -399,9 +402,13 @@ impl Engine {
             InternalEvent::DeviceGone(path) => {
                 if self.open_paths.remove(&path).is_some() {
                     self.emit(EngineEvent::DeviceLost(path.display().to_string()));
+                    self.emit(EngineEvent::BatteryLevel(None));
                 }
                 self.handle_voice_device_gone();
                 self.release_all();
+            }
+            InternalEvent::BatteryLevel(level) => {
+                self.emit(EngineEvent::BatteryLevel(level));
             }
             InternalEvent::Voice(event) => {
                 tracing::debug!("voice key via ATVV: {event:?}");

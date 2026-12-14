@@ -10,7 +10,9 @@
 | `uinput_sink.rs` | `UinputSink` | `evdev 0.13` (`uinput` feature) |
 | `x11_window.rs` | `X11WindowTracker`、`read_active_window`、`is_wayland_session` | `x11rb 0.13` |
 | `keycode_table.rs` | `KeycodeTable`、`out_key_code`、`MAX_X11_SAFE_EVDEV_CODE` | `evdev 0.13`、`sofadec-core` |
-| `atvv.rs` | `spawn_voice_bridge`、`parse_ctl_event`、`parse_caps_resp`、`VoiceKeyEvent`（语音键与 RX 音频 GATT 桥，详见 [06 第 7 节](06-keycodes.md)） | `bluer 0.17`、`tokio`、`futures-util` |
+| `atvv.rs` / `atvv_mic.rs` | `spawn_voice_bridge`、`AtvvMicController`（协议解析类型定义于 `atvv_mic.rs` 并在 `atvv` 重导出；语音键与 RX 音频 GATT 桥，详见 [06 第 7 节](06-keycodes.md)） | `bluer 0.17`、`tokio`、`futures-util` |
+| `battery.rs` | `probe_battery_once`、`run_battery_probe`、`BatteryRetryPolicy`、`parse_battery_level`（BLE BAS `0x180F`/`0x2A19`，详见 [10](10-battery-and-updates.md)） | `bluer 0.17`、`tokio` |
+| `update.rs` | `fetch_latest_release`、`download_release_package`、`SemVersion`、`UreqUpdateFetcher`（GitHub Releases 检查与 `SHA256SUMS` 校验下载，详见 [10](10-battery-and-updates.md)） | `ureq 3.6`、`serde_json 1`、`sha2 0.10` |
 | `voice/` | `spawn_capture_worker`、`CaptureHandle`、`AudioEvent`、`reassemble` / `adpcm` / `wav`（详见 [07](07-voice-pipeline.md)） | `hound 3.5` |
 | `tray.rs` | `spawn_tray_icon`（StatusNotifierItem，详见 [08](08-tray-and-autostart.md)） | `ksni 0.3.9` |
 | `autostart.rs` | `XdgAutoLaunch`（XDG autostart 桌面项，详见 [08](08-tray-and-autostart.md)） | `sofadec-core` |

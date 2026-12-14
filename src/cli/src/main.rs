@@ -265,6 +265,10 @@ fn cmd_run() -> anyhow::Result<()> {
                 EngineEvent::VirtualMicStatus(status) => {
                     println!("[vmic] {status:?}");
                 }
+                EngineEvent::BatteryLevel(level) => match level {
+                    Some(pct) => println!("[battery] {pct}%"),
+                    None => println!("[battery] unavailable"),
+                },
                 EngineEvent::AsrText {
                     button,
                     text,

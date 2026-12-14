@@ -92,4 +92,4 @@ voice_slots:
 | 按 YouTube/Netflix 等键后出现极短空文件 | 不会：固件按其他键时补发的防御性 `AUDIO_STOP` 不含音频帧，会被自动忽略。 |
 | 修改了 `settings.yaml` 没生效 | 在「设备」页点击 **「重新加载配置」**，或在「设置」页重新拨动开关。 |
 
-上一篇：[04 按应用切换布局](04-app-profiles.md) · 下一篇：[06 系统托盘与开机自启](06-tray-and-autostart.md) · 相关：[08 虚拟麦克风与本地语音识别](08-virtual-mic-and-asr.md) · 返回：[README](../../README.md)
+上一篇：[04 按应用切换布局](04-app-profiles.md) · 下一篇：[06 系统托盘与开机自启](06-tray-and-autostart.md) · 相关：[08 虚拟麦克风与本地语音识别](08-virtual-mic-and-asr.md) · [09 遥控器电量与检查更新](09-battery-and-updates.md) · 返回：[README](../../README.md)

@@ -7382,7 +7382,7 @@ dependencies = [
 
 [[package]]
 name = "sofadec-app"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -7398,7 +7398,7 @@ dependencies = [
 
 [[package]]
 name = "sofadec-cli"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "anyhow",
  "clap",
@@ -7414,7 +7414,7 @@ dependencies = [
 
 [[package]]
 name = "sofadec-core"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "directories",
  "serde",
@@ -7425,7 +7425,7 @@ dependencies = [
 
 [[package]]
 name = "sofadec-engine"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "async-channel",
  "directories",
@@ -7438,7 +7438,7 @@ dependencies = [
 
 [[package]]
 name = "sofadec-platform"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "serde",
  "thiserror 2.0.21",
@@ -7446,7 +7446,7 @@ dependencies = [
 
 [[package]]
 name = "sofadec-platform-linux"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "async-channel",
  "bluer",
@@ -7458,6 +7458,7 @@ dependencies = [
  "ksni",
  "libc",
  "serde",
+ "serde_json",
  "sha2 0.10.9",
  "sherpa-onnx",
  "sofadec-core",
@@ -7471,9 +7472,10 @@ dependencies = [
 
 [[package]]
 name = "sofadec-tests"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "async-channel",
+ "bluer",
  "gpui-kit",
  "hound",
  "serde_yaml",
@@ -7484,6 +7486,8 @@ dependencies = [
  "sofadec-platform",
  "sofadec-platform-linux",
  "tempfile",
+ "tokio",
+ "ureq 3.6.0",
  "x11rb",
 ]
 

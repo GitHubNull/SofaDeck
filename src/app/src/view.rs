@@ -1,4 +1,5 @@
 use gpui_kit::component::{ActiveTheme, WindowExt};
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use crate::app::DeckApp;
@@ -31,6 +32,23 @@ impl DeckApp {
                         self.active_profile.as_deref().unwrap_or("全局默认")
                     )),
             )
+            .when_some(self.battery_level, |this, pct| {
+                this.child(
+                    div()
+                        .debug_selector(|| "header-battery".into())
+                        .px_2()
+                        .py(px(2.))
+                        .rounded_md()
+                        .text_xs()
+                        .bg(if pct <= 20 {
+                            theme.red.opacity(0.15)
+                        } else {
+                            theme.green.opacity(0.15)
+                        })
+                        .text_color(if pct <= 20 { theme.red } else { theme.green })
+                        .child(format!("电量 {pct}%")),
+                )
+            })
     }
 
     fn render_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -46,7 +64,7 @@ impl DeckApp {
 
 impl Render for DeckApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if let Some(msg) = self.pending_voice_mode_toast.take() {
+        if let Some(msg) = self.pending_toast.take() {
             window.push_notification(
                 gpui_kit::component::notification::Notification::new()
                     .message(msg)

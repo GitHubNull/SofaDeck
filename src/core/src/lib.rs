@@ -22,7 +22,8 @@ pub use profile::{AppProfile, AppProfilesDoc, KeyBindingsDoc};
 pub use router::Router;
 pub use settings::{
     AsrCorrection, AsrSettings, AutolaunchSettings, SETTINGS_SCHEMA_VERSION, SettingsDoc,
-    TraySettings, VirtualMicSettings, VoiceCaptureSettings, VoiceMode, VoiceSlotSettings,
+    TraySettings, UpdateSettings, VirtualMicSettings, VoiceCaptureSettings, VoiceMode,
+    VoiceSlotSettings,
 };
 pub use voice_gesture::{
     DEFAULT_TAP_MAX, VoiceGestureDecision, VoiceGestureLatch, VoiceGestureState,

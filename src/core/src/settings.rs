@@ -93,6 +93,23 @@ impl Default for AsrSettings {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UpdateSettings {
+    pub auto_check: bool,
+    /// Unix timestamp in seconds of the last automatic check attempt.
+    pub last_checked_at: Option<u64>,
+}
+
+impl Default for UpdateSettings {
+    fn default() -> Self {
+        Self {
+            auto_check: true,
+            last_checked_at: None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum VoiceMode {
@@ -140,6 +157,7 @@ pub struct SettingsDoc {
     pub voice_slots: BTreeMap<ButtonId, VoiceSlotSettings>,
     pub virtual_mic: VirtualMicSettings,
     pub asr: AsrSettings,
+    pub update: UpdateSettings,
 }
 
 impl SettingsDoc {

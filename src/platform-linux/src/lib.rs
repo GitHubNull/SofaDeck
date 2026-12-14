@@ -7,6 +7,8 @@ pub mod atvv_mic;
 #[cfg(target_os = "linux")]
 pub mod autostart;
 #[cfg(target_os = "linux")]
+pub mod battery;
+#[cfg(target_os = "linux")]
 mod evdev_source;
 #[cfg(target_os = "linux")]
 mod keycode_table;
@@ -18,6 +20,8 @@ pub mod single_instance;
 pub mod tray;
 #[cfg(target_os = "linux")]
 mod uinput_sink;
+#[cfg(target_os = "linux")]
+pub mod update;
 #[cfg(target_os = "linux")]
 pub mod vmic;
 #[cfg(target_os = "linux")]

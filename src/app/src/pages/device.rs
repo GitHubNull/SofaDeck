@@ -1,5 +1,6 @@
 use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::{ActiveTheme, IconName};
+use gpui_kit::component::progress::Progress;
+use gpui_kit::component::{ActiveTheme, IconName, Sizable};
 use gpui_kit::*;
 
 use crate::app::DeckApp;
@@ -161,6 +162,7 @@ pub fn render(app: &DeckApp, cx: &mut Context<DeckApp>) -> impl IntoElement {
                         .unwrap_or_else(|| "未知".into()),
                     cx,
                 ))
+                .child(battery_row(app.battery_level, cx))
                 .child(status_row(
                     "最近动作",
                     app.last_action.clone().unwrap_or_else(|| "暂无".into()),
@@ -197,6 +199,51 @@ fn status_row(label: &str, value: String, cx: &Context<DeckApp>) -> impl IntoEle
                 .w(px(80.))
                 .text_color(theme.muted_foreground)
                 .child(label.to_string()),
+        )
+        .child(div().flex_1().child(value))
+}
+
+pub(crate) fn battery_row(level: Option<u8>, cx: &Context<DeckApp>) -> impl IntoElement {
+    let theme = cx.theme();
+    let value: AnyElement = match level {
+        Some(pct) => {
+            let low = pct <= 20;
+            let color = if low { theme.red } else { theme.green };
+            div()
+                .debug_selector(|| "remote-battery-bar".into())
+                .flex()
+                .items_center()
+                .gap_3()
+                .child(
+                    Progress::new("remote-battery-progress")
+                        .with_size(gpui_kit::component::Size::Small)
+                        .w(px(180.))
+                        .value(f32::from(pct))
+                        .color(color),
+                )
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(if low { theme.red } else { theme.foreground })
+                        .child(format!("{pct}%{}", if low { "（电量偏低）" } else { "" })),
+                )
+                .into_any_element()
+        }
+        None => div()
+            .debug_selector(|| "remote-battery-unavailable".into())
+            .text_color(theme.muted_foreground)
+            .child("不可用（未连接或遥控器未上报电量）")
+            .into_any_element(),
+    };
+    div()
+        .flex()
+        .gap_3()
+        .text_sm()
+        .child(
+            div()
+                .w(px(80.))
+                .text_color(theme.muted_foreground)
+                .child("遥控器电量"),
         )
         .child(div().flex_1().child(value))
 }

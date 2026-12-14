@@ -6,6 +6,15 @@
 
 ## [Unreleased]
 
+## [0.4.3] - 2026-12-15
+
+### Added
+- **遥控器电量显示（BLE Battery Service，`platform-linux/src/battery.rs`）**：复用 ATVV 已附着的 BlueZ `Device` 订阅标准电量服务（`0x180F` / `0x2A19`），严格校验单字节 `0..=100`，GATT 调用带 5s 超时；无 BAS 的遥控器优雅降级为「不可用」，瞬时故障按 10s/20s/30s/60s/120s 退避重试，断连自动清空。顶栏新增 `电量 XX%` 胶囊（≤20% 红色警示），「设备」页运行状态新增「遥控器电量」进度条，CLI `run` 打印 `[battery]` 状态；新增 `EngineEvent::BatteryLevel(Option<u8>)`。
+- **GitHub Releases 检查更新（`platform-linux/src/update.rs` + `app/src/update.rs`）**：支持启动后每日一次静默自动检查（发起前先落盘 `settings.yaml` 的 `update.last_checked_at`，含时钟回拨容错）与「关于」页手动检查；`ureq 3.6` 显式 NativeTls + 自动读取 `HTTPS_PROXY`/`HTTP_PROXY`；语义化版本比较（正式版 > 同号预发布版，忽略草稿与非法标签）；403 限流与 404 私有/无发布精确分类提示；下载前强制拉取 `SHA256SUMS` 校验，缺失或不匹配拒绝落盘并清理 `.part`，支持进度显示与取消；**仅提示与下载，绝不自动替换运行中的二进制**。
+
+### Changed
+- **文件行数治理**：将 ATVV 纯协议解析（`VoiceKeyEvent` / `AtvvCaps` / `parse_ctl_event` / `parse_audio_sync` / `parse_caps_resp`）移入 `atvv_mic.rs` 并在 `atvv` 原路径重导出，`atvv.rs` 与 `engine.rs` 均降回 ≤500 行。
+
 ## [0.4.2] - 2026-12-15
 
 ### Added
@@ -93,7 +102,8 @@
 - 基于 X11 前台窗口的应用布局自动切换（稀疏覆盖三态语义），`evdev` 独占捕获 + `uinput` 注入（键码 ≤247 校验）与蓝牙断连自动重抓。
 - ATVV GATT 桥接捕获语音键按下/松开事件（仅按键事件），四页 GPUI 设置界面与 42 项自动化测试。
 
-[Unreleased]: https://github.com/GitHubNull/SofaDeck/compare/v0.4.2...HEAD
+[Unreleased]: https://github.com/GitHubNull/SofaDeck/compare/v0.4.3...HEAD
+[0.4.3]: https://github.com/GitHubNull/SofaDeck/compare/v0.4.2...v0.4.3
 [0.4.2]: https://github.com/GitHubNull/SofaDeck/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/GitHubNull/SofaDeck/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/GitHubNull/SofaDeck/compare/v0.3.1...v0.4.0

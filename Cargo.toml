@@ -22,6 +22,7 @@ sofadec-platform-linux = { path = "src/platform-linux" }
 sofadec-engine = { path = "src/engine" }
 
 serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 serde_yaml = "0.9"
 thiserror = "2"
 anyhow = "1"

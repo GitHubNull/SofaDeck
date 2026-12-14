@@ -35,7 +35,7 @@ cargo build --workspace
 cargo build --release --workspace
 ```
 
-> **构建提示（v0.4.2 起）**：默认启用本地离线语音识别（`sherpa-onnx`），首次构建需联网下载预编译静态库（若访问 GitHub 较慢，请先设置 `HTTPS_PROXY` 环境变量）。使用虚拟麦克风功能需要系统安装 `pactl`（Linux Mint 默认自带 PipeWire / PulseAudio）。
+> **构建与网络提示**：默认启用本地离线语音识别（`sherpa-onnx`），首次构建需联网下载预编译静态库（若访问 GitHub 较慢，请先设置 `HTTPS_PROXY` 环境变量）。使用虚拟麦克风功能需要系统安装 `pactl`（Linux Mint 默认自带 PipeWire / PulseAudio）。「检查更新」与模型下载均使用系统原生 TLS，并自动读取启动时的 `HTTPS_PROXY` / `HTTP_PROXY` 环境变量。
 
 ## 3. 配置输入权限
 

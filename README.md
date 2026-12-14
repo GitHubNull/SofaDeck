@@ -1,8 +1,15 @@
-# SofaDeck
+<p align="center">
+  <img src="doc/assets/banner.png" alt="SofaDeck — 把蓝牙电视遥控器变成电脑的快捷键面板" width="100%" />
+</p>
+
+<h1 align="center">
+  <img src="doc/assets/icon.png" alt="SofaDeck 图标" width="48" />
+  SofaDeck
+</h1>
 
 把蓝牙电视遥控器变成电脑的快捷键面板。使用 **Rust + [GPUI Kit](https://github.com/longbridge/gpui-component)** 构建，功能参考 [MoteDeck](https://github.com/HZDavy/MoteDeck)。
 
-> **当前版本**：v0.4.2
+> **当前版本**：v0.4.3
 > **已支持平台**：Linux Mint / Ubuntu（X11 会话，如 Cinnamon）
 > **首发适配硬件**：Google Chromecast Voice Remote（USB VID:PID `18d1:9450` / `18d1:9451`）
 > **架构预留**：Windows、macOS 平台后端（`VoiceCapture`、`TrayIcon`、`AutoLaunch` 已在 Linux 落地）。
@@ -26,6 +33,8 @@
 - **虚拟麦克风（v0.4.2）**：经 `pactl module-pipe-source` + 私有 FIFO 将遥控器麦克风变成系统音源 `sofadec_mic`（实时流式重采样至 16kHz，低延迟、不落盘 WAV），供会议软件、浏览器与 OBS 直接选用；退出自动卸载清理。
 - **本地离线语音识别与文字上屏（v0.4.2）**：内置 SenseVoice int8 模型（`sherpa-onnx`，三源镜像下载 + SHA-256 校验），支持中/英/日/韩/粤语离线识别；经 X11 Unicode 键码重映射直接上屏到当前窗口（不占用剪贴板），亦可仅弹通知；内置 6.6 万词纯 Rust 拼音纠正规则，可消除固定搭配的同音误识别；模型未就绪自动回退 WAV。
 - **系统托盘与开机自启（v2）**：基于纯 Rust `ksni`（StatusNotifierItem）实现托盘图标、关窗最小化与菜单退出；支持 XDG autostart 登录自启（`--minimized`）。
+- **遥控器电量显示（v0.4.3）**：经蓝牙标准 Battery Service（`0x180F`/`0x2A19`）读取遥控器电量，顶栏胶囊与设备页进度条展示（≤20% 红色警示），不支持的遥控器优雅显示「不可用」，瞬时故障自动退避重试。
+- **检查更新（v0.4.3）**：每日自动 + 手动检查 GitHub Releases（自动读取 `HTTPS_PROXY`/`HTTP_PROXY`），语义化版本比较；下载强制校验 `SHA256SUMS`，仅提示与下载、绝不自动替换程序。
 - **蓝牙断连自动恢复**：基于 `inotify` 监听 `/dev/input`，遥控器休眠唤醒或重连后自动重新捕获。
 - **原子化 YAML 配置**：配置文件带版本号，采用临时文件 + `fsync` + `rename` 原子写入；未知动作类型自动降级为“禁用”（fail-closed），不会导致整个配置损坏。
 - **图形化设置界面**：设备状态、可视化遥控器按键映射、应用布局管理、通用设置（托盘/自启/录音存储/语音槽位/配置备份恢复）、关于页面，修改即时生效并落盘。
@@ -99,8 +108,8 @@ SofaDeck/
 ├── test/                   # 集成测试与无头 UI 测试（sofadec-tests）
 ├── script/                 # udev 规则、模块配置与安装脚本
 ├── doc/
-│   ├── usage/              # 使用文档（由简入繁 01 → 08）
-│   ├── dev/                # 面向人类的开发维护教程（01 → 09）
+│   ├── usage/              # 使用文档（由简入繁 01 → 09）
+│   ├── dev/                # 面向人类的开发维护教程（01 → 10）
 │   └── ai/                 # 面向 AI 编程代理的维护文档（01 → 03 + handover/ 转交记录）
 └── tmp/                    # 临时文件与截图（不提交到版本库）
 ```
@@ -116,6 +125,7 @@ SofaDeck/
   - [06 系统托盘与开机自启](doc/usage/06-tray-and-autostart.md)
   - [07 配置导入导出与备份](doc/usage/07-config-import-export.md)
   - [08 虚拟麦克风与本地离线语音识别](doc/usage/08-virtual-mic-and-asr.md)
+  - [09 遥控器电量与检查更新](doc/usage/09-battery-and-updates.md)
 - **开发维护教程（人类）**：
   - [01 开发环境搭建](doc/dev/01-getting-started.md)
   - [02 整体架构](doc/dev/02-architecture.md)
@@ -126,6 +136,7 @@ SofaDeck/
   - [07 语音音频采集管线](doc/dev/07-voice-pipeline.md)
   - [08 系统托盘与开机自启](doc/dev/08-tray-and-autostart.md)
   - [09 虚拟麦克风与本地语音识别](doc/dev/09-virtual-mic-and-asr.md)
+  - [10 遥控器电量与检查更新](doc/dev/10-battery-and-updates.md)
 - **AI 代理维护指引**：
   - [AGENTS.md](AGENTS.md)
   - [doc/ai/01-context.md](doc/ai/01-context.md) · [02-module-map.md](doc/ai/02-module-map.md) · [03-workflows.md](doc/ai/03-workflows.md)

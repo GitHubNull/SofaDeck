@@ -100,4 +100,4 @@ cargo run -p sofadec-cli -- asr-test sample.wav --correction "复制没有问题
 | 固定词语总是识别成同音错字 | 在「识别纠正规则」中添加 `误识别短语 => 正确短语`（按整段拼音匹配，不会影响该词的其他正常用法）。 |
 | 会议软件里找不到 `sofadec_mic` | 确认「虚拟麦克风」开关已打开且状态为「运行中」；部分应用在启动时缓存设备列表，切换音源后重启该应用即可。 |
 
-上一篇：[07 配置导入导出与备份](07-config-import-export.md) · 返回：[README](../../README.md)
+上一篇：[07 配置导入导出与备份](07-config-import-export.md) · 下一篇：[09 遥控器电量与检查更新](09-battery-and-updates.md) · 返回：[README](../../README.md)

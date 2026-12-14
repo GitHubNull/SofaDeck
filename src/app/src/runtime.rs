@@ -103,6 +103,9 @@ impl DeckApp {
             }
             EngineEvent::DeviceLost(path) => {
                 self.devices.retain(|d| d.path != path);
+                if self.devices.is_empty() {
+                    self.battery_level = None;
+                }
             }
             EngineEvent::ProfileSwitched { name } => {
                 self.active_profile = name;
@@ -138,8 +141,7 @@ impl DeckApp {
                 {
                     self.settings = settings;
                 }
-                self.pending_voice_mode_toast =
-                    Some(format!("{}：已切换为{}", button.label(), mode.label()));
+                self.pending_toast = Some(format!("{}：已切换为{}", button.label(), mode.label()));
             }
             EngineEvent::VirtualMicStatus(status) => {
                 if matches!(status, VirtualMicStatus::Failed(_)) {
@@ -153,10 +155,13 @@ impl DeckApp {
             EngineEvent::AsrText { text, injected, .. } => {
                 if !text.is_empty() {
                     if !injected {
-                        self.pending_voice_mode_toast = Some(format!("识别结果：{text}"));
+                        self.pending_toast = Some(format!("识别结果：{text}"));
                     }
                     self.last_asr_text = Some(text);
                 }
+            }
+            EngineEvent::BatteryLevel(level) => {
+                self.battery_level = level;
             }
             EngineEvent::Error(msg) => {
                 if !self.errors.contains(&msg) {
@@ -183,7 +188,7 @@ impl DeckApp {
 
     #[doc(hidden)]
     pub fn pending_toast_for_test(&self) -> Option<&str> {
-        self.pending_voice_mode_toast.as_deref()
+        self.pending_toast.as_deref()
     }
 
     pub fn set_tray_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
@@ -239,6 +244,9 @@ impl DeckApp {
     pub fn shutdown_background(&mut self) {
         self.quitting = true;
         if let Some(cancel) = self.asr_download_cancel.take() {
+            cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        if let Some(cancel) = self.update_download_cancel.take() {
             cancel.store(true, std::sync::atomic::Ordering::Relaxed);
         }
         self.single_instance.take();

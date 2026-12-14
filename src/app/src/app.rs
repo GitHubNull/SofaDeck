@@ -15,6 +15,7 @@ use sofadec_platform_linux::vmic::VirtualMicStatus;
 
 use crate::pages::asr_settings::AsrModelUiState;
 use crate::runtime::{init_autolaunch, reconcile_autolaunch, spawn_tray};
+use crate::update::UpdateUiState;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum EditingScope {
@@ -60,10 +61,13 @@ pub struct DeckApp {
     pub asr_model_state: AsrModelUiState,
     pub last_asr_text: Option<String>,
     pub last_recording: Option<LastRecording>,
+    pub battery_level: Option<u8>,
+    pub update_state: UpdateUiState,
     pub errors: Vec<String>,
     pub import_export_status: Option<String>,
-    pub(crate) pending_voice_mode_toast: Option<String>,
+    pub(crate) pending_toast: Option<String>,
     pub(crate) asr_download_cancel: Option<Arc<AtomicBool>>,
+    pub(crate) update_download_cancel: Option<Arc<AtomicBool>>,
     pub tab: usize,
     pub scope: EditingScope,
     pub selected_button: ButtonId,
@@ -193,10 +197,13 @@ impl DeckApp {
             asr_model_state,
             last_asr_text: None,
             last_recording: None,
+            battery_level: None,
+            update_state: UpdateUiState::Idle,
             errors: Vec::new(),
             import_export_status: None,
-            pending_voice_mode_toast: None,
+            pending_toast: None,
             asr_download_cancel: None,
+            update_download_cancel: None,
             tab: 0,
             scope: EditingScope::Global,
             selected_button: ButtonId::Ok,
@@ -213,6 +220,7 @@ impl DeckApp {
         if start_engine {
             app.start_engine(cx);
             app.start_window_fallback(cx);
+            app.maybe_auto_check_updates(cx);
             if app.settings.tray.enabled
                 && let Some(handle) = app.window_handle
             {

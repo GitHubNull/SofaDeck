@@ -82,4 +82,4 @@ CaptureWorker::fanout_chunk ──mpsc::SyncSender<PcmChunk>(32)──► sofade
 - `test/tests/ui_voice.rs`：无头 GPUI 测试虚拟麦克风开关失败回退、ASR 卡片全控件持久化/模型删除/最近识别展示、纠正规则文本解析与对话框新增/取消持久化。
 - 可视化自检：`cargo run -p sofadec-app --example settings_preview -- --scroll 2400`（隔离临时配置，不启动引擎/托盘）。
 
-上一篇：[08 系统托盘与开机自启](08-tray-and-autostart.md) · 返回：[README](../../README.md)
+上一篇：[08 系统托盘与开机自启](08-tray-and-autostart.md) · 下一篇：[10 遥控器电量与检查更新](10-battery-and-updates.md) · 返回：[README](../../README.md)

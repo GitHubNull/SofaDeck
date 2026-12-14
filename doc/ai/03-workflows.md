@@ -8,7 +8,7 @@
 2. **查现状**：先读目标模块源码（不要凭记忆猜 API，尤其是 `gpui-kit 0.13` 与 `evdev 0.13`）。
    - 查阅 `gpui-kit` 本地源码：`$CARGO_HOME/registry/src/*/gpui-kit-0.13.0/src/` 与 `gpui-component-0.13.0/src/`。
    - 查阅参考实现：只读查看 `tmp/ref/MoteDeck`，**绝不写入**。
-3. **守边界**：确认改动属于已批准的 v0.4.x 路线图（批次 A+B、C、D、E 已完成；下一批为 F：GATT 电量 + GitHub 更新检查 → v0.4.3）；Windows 生态、UIA 元素导航、多遥控器与 Win/mac 后端不要提前实现，已定稿 DSP 文件（`voice/{dsp,noise,plosive,deesser}.rs`）禁改。
+3. **守边界**：确认改动属于已批准的 v0.4.x 路线图（批次 A–F 已全部完成 → v0.4.3）；Windows 生态、UIA 元素导航、多遥控器、Win/mac 后端与自动替换二进制不要提前实现，已定稿 DSP 文件（`voice/{dsp,noise,plosive,deesser}.rs`）禁改。
 4. **小步验证**：改纯逻辑先跑对应 `test/tests/*.rs`，改 UI 先跑无头测试再目视检查。
 
 ## 2. SOP A：新增或修改 `Action` 动作类型
@@ -88,6 +88,7 @@ cargo build -p sofadec-app -p sofadec-cli
 | 系统托盘 / 开机自启 / 单实例 / `settings.yaml` | `doc/usage/06-tray-and-autostart.md`、`doc/dev/08-tray-and-autostart.md` |
 | 配置导入导出 / 备份 | `doc/usage/07-config-import-export.md`、`doc/usage/04-app-profiles.md`、`README.md` |
 | 虚拟麦克风 / 本地 ASR / X11 文字上屏 | `doc/usage/08-virtual-mic-and-asr.md`、`doc/dev/09-virtual-mic-and-asr.md`、`doc/usage/05-voice-capture.md`、`doc/dev/07-voice-pipeline.md` |
+| 遥控器电量 / 检查更新 | `doc/usage/09-battery-and-updates.md`、`doc/dev/10-battery-and-updates.md`、`README.md`、`CHANGELOG.md` |
 | 架构分层 / 设计不变量 / 目录规范 | `AGENTS.md`、`doc/ai/01-context.md`、`doc/ai/02-module-map.md` |
 
 上一篇：[AI 02 模块地图与 API 索引](02-module-map.md) · 返回：[README](../../README.md)

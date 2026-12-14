@@ -1,6 +1,7 @@
 pub mod app;
 pub mod pages;
 mod runtime;
+pub mod update;
 mod view;
 mod voice_actions;
 
