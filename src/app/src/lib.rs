@@ -6,6 +6,7 @@ mod view;
 mod voice_actions;
 
 use std::borrow::Cow;
+use std::sync::Arc;
 
 use gpui_kit::assets::{Assets, icon_assets};
 use gpui_kit::{
@@ -37,6 +38,17 @@ impl AssetSource for AppAssets {
     }
 }
 
+pub fn load_window_icon() -> Option<Arc<image::RgbaImage>> {
+    let png = include_bytes!("../../../doc/assets/icon.png");
+    match image::load_from_memory_with_format(png, image::ImageFormat::Png) {
+        Ok(img) => Some(Arc::new(img.into_rgba8())),
+        Err(e) => {
+            tracing::warn!("failed to decode embedded window icon: {e}");
+            None
+        }
+    }
+}
+
 pub fn run() {
     let start_minimized = std::env::args().any(|arg| arg == "--minimized");
     let primary = match acquire_default() {
@@ -57,12 +69,17 @@ pub fn run() {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(gpui_kit::TitlebarOptions {
                 title: Some("SofaDeck".into()),
+                appears_transparent: true,
                 ..Default::default()
             }),
+            window_decorations: Some(gpui_kit::WindowDecorations::Client),
+            app_owns_titlebar_drag: true,
             window_min_size: Some(Size {
                 width: px(760.),
                 height: px(520.),
             }),
+            icon: load_window_icon(),
+            app_id: Some("sofadec-app".into()),
             ..Default::default()
         };
         gpui_kit::open_window(options, cx, move |window, cx| {

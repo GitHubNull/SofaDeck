@@ -6,6 +6,26 @@ use crate::app::DeckApp;
 use crate::pages;
 
 impl DeckApp {
+    fn render_title_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let weak = cx.entity().downgrade();
+        component::TitleBar::new()
+            .on_close_window(move |_, window, cx| {
+                let should_close = weak
+                    .update(cx, |this, cx| this.handle_close_request(window, cx))
+                    .unwrap_or(true);
+                if should_close {
+                    window.remove_window();
+                }
+            })
+            .child(
+                div()
+                    .debug_selector(|| "titlebar-app-title".into())
+                    .text_sm()
+                    .font_weight(FontWeight::MEDIUM)
+                    .child("SofaDeck"),
+            )
+    }
+
     fn render_device_status(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let connected = !self.devices.is_empty();
@@ -76,6 +96,7 @@ impl Render for DeckApp {
         let theme = cx.theme().clone();
         let content = self.render_page(window, cx);
         let theme_colors = theme.colors;
+        let is_client_decorated = matches!(window.window_decorations(), Decorations::Client { .. });
 
         div()
             .size_full()
@@ -83,6 +104,9 @@ impl Render for DeckApp {
             .flex_col()
             .bg(theme_colors.background)
             .text_color(theme_colors.foreground)
+            .when(is_client_decorated, |this| {
+                this.child(self.render_title_bar(cx))
+            })
             .child(
                 div()
                     .px_4()
@@ -93,43 +117,30 @@ impl Render for DeckApp {
                     .items_center()
                     .justify_between()
                     .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_6()
-                            .child(
-                                div()
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_lg()
-                                    .text_color(theme_colors.primary)
-                                    .child("SofaDeck"),
-                            )
-                            .child(
-                                component::tab::TabBar::new("main-tabs")
-                                    .underline()
-                                    .selected_index(self.tab)
-                                    .children([
-                                        component::tab::Tab::new()
-                                            .label("设备")
-                                            .debug_selector(|| "tab-device".into()),
-                                        component::tab::Tab::new()
-                                            .label("按键映射")
-                                            .debug_selector(|| "tab-buttons".into()),
-                                        component::tab::Tab::new()
-                                            .label("应用布局")
-                                            .debug_selector(|| "tab-profiles".into()),
-                                        component::tab::Tab::new()
-                                            .label("设置")
-                                            .debug_selector(|| "tab-settings".into()),
-                                        component::tab::Tab::new()
-                                            .label("关于")
-                                            .debug_selector(|| "tab-about".into()),
-                                    ])
-                                    .on_click(cx.listener(|this, ix: &usize, _, cx| {
-                                        this.tab = *ix;
-                                        cx.notify();
-                                    })),
-                            ),
+                        component::tab::TabBar::new("main-tabs")
+                            .underline()
+                            .selected_index(self.tab)
+                            .children([
+                                component::tab::Tab::new()
+                                    .label("设备")
+                                    .debug_selector(|| "tab-device".into()),
+                                component::tab::Tab::new()
+                                    .label("按键映射")
+                                    .debug_selector(|| "tab-buttons".into()),
+                                component::tab::Tab::new()
+                                    .label("应用布局")
+                                    .debug_selector(|| "tab-profiles".into()),
+                                component::tab::Tab::new()
+                                    .label("设置")
+                                    .debug_selector(|| "tab-settings".into()),
+                                component::tab::Tab::new()
+                                    .label("关于")
+                                    .debug_selector(|| "tab-about".into()),
+                            ])
+                            .on_click(cx.listener(|this, ix: &usize, _, cx| {
+                                this.tab = *ix;
+                                cx.notify();
+                            })),
                     )
                     .child(self.render_device_status(cx)),
             )

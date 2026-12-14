@@ -98,6 +98,17 @@ cargo run -p sofadec-cli -- watch
 RUST_LOG=sofadec=debug cargo run -p sofadec-cli -- run
 ```
 
+### 场景 D：打包与本地安装
+
+```bash
+# 编译 release 并生成 tmp/dist/sofadec-<版本>-linux-x86_64.tar.gz、.deb 与 SHA256SUMS
+bash script/build-package.sh
+
+# 免 root 用户级安装（~/.local/bin、~/.local/share/applications、图标与自启项迁移）
+tar -xzf tmp/dist/sofadec-*-linux-x86_64.tar.gz -C tmp/dist/
+bash tmp/dist/sofadec-*-linux-x86_64/script/install-app.sh
+```
+
 ## 6. 目录与提交约定
 
 - 所有新 crate 必须放在 `src/` 下，并在根 `Cargo.toml` 的 `[workspace] members` 中登记。

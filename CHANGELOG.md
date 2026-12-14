@@ -6,6 +6,14 @@
 
 ## [Unreleased]
 
+## [0.4.4] - 2026-12-15
+
+### Added
+- **应用图标与安装打包**：窗口 / 任务栏 / Alt+Tab 接入品牌图标（`WindowOptions.icon` 内嵌 `doc/assets/icon.png` 写入 `_NET_WM_ICON`，`WindowOptions.app_id = "sofadec-app"` 补齐 `WM_CLASS` 以匹配启动器与前台窗口识别）；新增应用菜单启动器 `script/sofadec.desktop` 与安装脚本 `script/install-app.sh`（默认免 root 安装到 `~/.local`，补齐用户级 `hicolor/index.theme` 并刷新 `gtk-update-icon-cache`，自动迁移已有自启项，支持 `--prefix` 系统级安装）；发布包提供 `.tar.gz` 与 Linux Mint / Ubuntu `.deb` 两种格式（`postinst` 自动刷新图标与桌面缓存），二进制经 `strip` 精简体积。
+
+### Changed
+- **窗口标题栏左对齐与顶栏精简**：改用客户端窗口装饰（`WindowDecorations::Client` + `component::TitleBar`），窗口标题 `SofaDeck` 左对齐显示在标题栏左侧，移除页签栏左侧重复的大号软件名；自定义关闭按钮保持「最小化到托盘 / 退出」行为，无合成器环境下自动回退原生标题栏且不重复绘制。
+
 ## [0.4.3] - 2026-12-15
 
 ### Added
@@ -102,7 +110,8 @@
 - 基于 X11 前台窗口的应用布局自动切换（稀疏覆盖三态语义），`evdev` 独占捕获 + `uinput` 注入（键码 ≤247 校验）与蓝牙断连自动重抓。
 - ATVV GATT 桥接捕获语音键按下/松开事件（仅按键事件），四页 GPUI 设置界面与 42 项自动化测试。
 
-[Unreleased]: https://github.com/GitHubNull/SofaDeck/compare/v0.4.3...HEAD
+[Unreleased]: https://github.com/GitHubNull/SofaDeck/compare/v0.4.4...HEAD
+[0.4.4]: https://github.com/GitHubNull/SofaDeck/compare/v0.4.3...v0.4.4
 [0.4.3]: https://github.com/GitHubNull/SofaDeck/compare/v0.4.2...v0.4.3
 [0.4.2]: https://github.com/GitHubNull/SofaDeck/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/GitHubNull/SofaDeck/compare/v0.4.0...v0.4.1

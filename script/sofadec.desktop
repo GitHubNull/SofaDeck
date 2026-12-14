@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=SofaDeck
+Comment=Chromecast Voice Remote shortcut panel
+Comment[zh_CN]=把蓝牙电视遥控器变成电脑的快捷键面板
+Exec=sofadec-app
+Icon=sofadec
+Terminal=false
+Categories=Utility;
+Keywords=remote;chromecast;shortcut;遥控器;快捷键;
+StartupNotify=true
+StartupWMClass=sofadec-app

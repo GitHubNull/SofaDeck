@@ -37,7 +37,26 @@ cargo build --release --workspace
 
 > **构建与网络提示**：默认启用本地离线语音识别（`sherpa-onnx`），首次构建需联网下载预编译静态库（若访问 GitHub 较慢，请先设置 `HTTPS_PROXY` 环境变量）。使用虚拟麦克风功能需要系统安装 `pactl`（Linux Mint 默认自带 PipeWire / PulseAudio）。「检查更新」与模型下载均使用系统原生 TLS，并自动读取启动时的 `HTTPS_PROXY` / `HTTP_PROXY` 环境变量。
 
-## 3. 配置输入权限
+## 3. 安装发布包（.deb / .tar.gz）
+
+如果不想从源码构建，可使用 Release 页面或本地 `tmp/dist/` 中的安装包：
+
+- **`.deb` 安装包（Linux Mint / Ubuntu 系统级安装，推荐）**：
+  ```bash
+  sudo apt install ./sofadec_0.4.4_amd64.deb
+  ```
+  会安装 `/usr/bin/sofadec-app`、`/usr/bin/sofadec`、应用菜单启动器 `/usr/share/applications/sofadec.desktop`、图标主题 `sofadec.png` 以及 `udev` / `uinput` 权限规则。
+- **`.tar.gz` 绿色包（支持免 root 用户级安装）**：
+  ```bash
+  tar -xzf sofadec-0.4.4-linux-x86_64.tar.gz
+  cd sofadec-0.4.4-linux-x86_64
+  sudo bash script/install.sh        # 首次使用需配置 udev / 用户组权限（之后注销重登）
+  bash script/install-app.sh         # 免 root 安装到 ~/.local/bin 与 ~/.local/share
+  # 如需系统级安装：sudo bash script/install-app.sh --prefix /usr/local
+  ```
+  `install-app.sh` 会同时安装应用菜单图标，并在已开启开机自启时自动将 `~/.config/autostart/sofadec.desktop` 指向新安装的二进制。
+
+## 4. 配置输入权限
 
 SofaDeck 需要两类底层权限才能工作：
 
@@ -76,7 +95,7 @@ pkexec bash "$PWD/script/install.sh"
 sudo bash script/install.sh --dry-run
 ```
 
-## 4. 验证安装
+## 5. 验证安装
 
 重新登录后，在仓库根目录运行：
 
@@ -98,7 +117,7 @@ groups | grep -E "uinput|input"   # 确认当前会话已包含两个组
 ls -l /dev/uinput                 # 确认属组为 uinput 且权限为 crw-rw----
 ```
 
-## 5. 卸载权限规则（可选）
+## 6. 卸载权限规则（可选）
 
 如需移除系统级配置，可执行：
 

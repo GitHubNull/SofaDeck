@@ -56,7 +56,13 @@
 7. **无头测试注意**：`VisualTestContext::run_until_parked()` 只跑后台执行器，前台 `cx.spawn` 必须调 `cx.cx.run_until_parked()`（建议统一走 `pump(cx)`）；`simulate_click` 不检查滚动裁剪，视口外按钮先滚动到底再点；通知用 `Anchor::BottomRight` 避免遮挡右上角按钮。
 8. **本机真机自测**：不需要外部硬件的验证由代理用 `computer-use` 运行时 + 临时探针自行完成，不要交给用户手动点。因 Qoder 每次工具调用后会自动置前主窗口，需在同一 Bash 命令内先 `wmctrl -ia <目标窗口>` 再执行注入，并以窗口标题/CLI 输出做断言。
 
-## 6. 交付前强制验证清单
+## 6. SOP E：打包与本地安装
+
+1. 执行 `bash script/build-package.sh`：编译 `--release`，`strip` 后输出 `tmp/dist/sofadec-<版本>-linux-x86_64.tar.gz`、`sofadec_<版本>_amd64.deb` 与 `SHA256SUMS`（产物均在 `tmp/`，严禁提交）。
+2. 免 root 安装到当前用户：解压 `.tar.gz` 后运行 `bash script/install-app.sh`（安装二进制、`~/.local/share/applications/sofadec.desktop`、`hicolor/512x512/apps/sofadec.png`，补齐用户级 `hicolor/index.theme` 并执行 `gtk-update-icon-cache`，且在已启用自启时更新 `~/.config/autostart/sofadec.desktop` 的 `Exec` 路径；`.deb` 的 `postinst` 同样刷新系统 `hicolor` 缓存）。
+3. 验证 `_NET_WM_ICON`（`xprop -id <win> _NET_WM_ICON`）、`WM_CLASS`（需匹配 `StartupWMClass=sofadec-app`）与托盘图标；隔离 Xephyr 验证时用 `ffmpeg -f x11grab` 抓图，不干扰宿主 `:0`。
+
+## 7. 交付前强制验证清单
 
 每次交付前必须依次执行并通过：
 
@@ -74,11 +80,11 @@ CARGO_PROFILE_DEV_DEBUG=0 cargo test --workspace
 cargo build -p sofadec-app -p sofadec-cli
 ```
 
-## 7. 文档同步对照表
+## 8. 文档同步对照表
 
 | 改动类型 | 必须同步更新的文档 |
 | --- | --- |
-| 安装脚本 / udev / 构建依赖 | `doc/usage/01-install.md`、`doc/dev/01-getting-started.md` |
+| 安装脚本 / 打包 / udev / 构建依赖 | `doc/usage/01-install.md`、`doc/dev/01-getting-started.md` |
 | 配对流程 / 设备 VID/PID / 热插拔 | `doc/usage/02-pairing.md`、`doc/dev/04-platform-linux.md` |
 | 手势 / 默认映射 / 动作类型 | `doc/usage/03-keybinding.md`、`doc/dev/03-core-gesture.md` |
 | 前台窗口匹配 / 布局覆盖 | `doc/usage/04-app-profiles.md`、`doc/dev/02-architecture.md` |
