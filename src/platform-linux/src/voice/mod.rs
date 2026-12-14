@@ -10,6 +10,7 @@ pub mod dsp;
 pub mod noise;
 pub mod plosive;
 pub mod reassemble;
+pub mod routing;
 pub mod wav;
 
 use std::path::{Path, PathBuf};
@@ -18,12 +19,13 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime};
 
-use sofadec_core::VoiceCaptureSettings;
+use sofadec_core::{ButtonId, VoiceCaptureSettings, VoiceMode};
 use sofadec_platform::{VoiceCapture, VoiceCaptureEvent};
 
 use adpcm::{DEFAULT_FRAME_LEN, ImaAdpcmDecoder, SAMPLES_PER_DEFAULT_FRAME, parse_frame};
 use dsp::postprocess;
 use reassemble::FrameReassembler;
+pub use routing::{FinishedRoute, PcmChunk, Utterance, VoiceRouting};
 
 /// Maximum idle gap between audio packets before an active session is finalized.
 pub const INACTIVITY_TIMEOUT: Duration = Duration::from_millis(600);
@@ -51,11 +53,13 @@ pub enum AudioEvent {
     Packet(Vec<u8>),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub enum WorkerMsg {
     Audio(AudioEvent),
+    BeginSession { button: ButtonId, mode: VoiceMode },
     EndOfSpeech,
     UpdateConfig(VoiceCaptureSettings),
+    UpdateRouting(VoiceRouting),
     Shutdown,
 }
 
@@ -74,6 +78,10 @@ impl CaptureHandle {
     pub fn update_config(&self, cfg: &VoiceCaptureSettings) {
         self.enabled.store(cfg.enabled, Ordering::Release);
         let _ = self.tx.send(WorkerMsg::UpdateConfig(cfg.clone()));
+    }
+
+    pub fn update_routing(&self, routing: VoiceRouting) {
+        let _ = self.tx.send(WorkerMsg::UpdateRouting(routing));
     }
 
     fn stop_and_join(&self) {
@@ -137,6 +145,8 @@ pub fn spawn_capture_worker(
 struct ActiveSession {
     started_at: Instant,
     last_packet_at: Instant,
+    button: Option<ButtonId>,
+    mode: VoiceMode,
     samples: Vec<i16>,
 }
 
@@ -233,10 +243,13 @@ fn run_worker<F: Fn(VoiceCaptureEvent)>(
     let mut decoder = VoiceDecoder::new();
     let mut session: Option<ActiveSession> = None;
     let mut end_of_speech_at: Option<Instant> = None;
+    let mut routing = VoiceRouting::default();
+    let mut pending_routing: Option<VoiceRouting> = None;
+    let mut pending_slot: Option<(ButtonId, VoiceMode)> = None;
 
     loop {
         if session.is_some() && !enabled.load(Ordering::Acquire) {
-            discard_session(&mut session, &mut decoder);
+            discard_session(&mut session, &mut decoder, &emit);
             end_of_speech_at = None;
         }
 
@@ -284,7 +297,7 @@ fn run_worker<F: Fn(VoiceCaptureEvent)>(
             }
             Ok(WorkerMsg::Audio(AudioEvent::Packet(data))) => {
                 if !enabled.load(Ordering::Acquire) {
-                    discard_session(&mut session, &mut decoder);
+                    discard_session(&mut session, &mut decoder, &emit);
                     end_of_speech_at = None;
                     continue;
                 }
@@ -294,13 +307,24 @@ fn run_worker<F: Fn(VoiceCaptureEvent)>(
                     decoder.reassembler.clear();
                     emit(VoiceCaptureEvent::Started);
                 }
+                let (button, mode) = pending_slot
+                    .map(|(btn, mode)| (Some(btn), mode))
+                    .unwrap_or((None, VoiceMode::Record));
                 let active = session.get_or_insert_with(|| ActiveSession {
                     started_at: now,
                     last_packet_at: now,
+                    button,
+                    mode,
                     samples: Vec::new(),
                 });
                 active.last_packet_at = now;
-                decoder.decode_packet(&data, &mut active.samples);
+                let mut chunk = Vec::new();
+                decoder.decode_packet(&data, &mut chunk);
+                if routing.has_vmic() {
+                    let sr = wav::sample_rate_from_codecs(decoder.codecs);
+                    routing.fanout_chunk(&chunk, sr);
+                }
+                active.samples.extend_from_slice(&chunk);
                 if active.started_at.elapsed() >= max_duration {
                     end_of_speech_at = None;
                     let still_enabled = enabled.load(Ordering::Acquire);
@@ -309,8 +333,21 @@ fn run_worker<F: Fn(VoiceCaptureEvent)>(
                         &mut decoder,
                         &output_dir,
                         still_enabled,
+                        &routing,
                         &emit,
                     );
+                    if let Some(next) = pending_routing.take() {
+                        routing = next;
+                    }
+                }
+            }
+            Ok(WorkerMsg::BeginSession { button, mode }) => {
+                pending_slot = Some((button, mode));
+                if let Some(active) = session.as_mut()
+                    && active.button.is_none()
+                {
+                    active.button = Some(button);
+                    active.mode = mode;
                 }
             }
             Ok(WorkerMsg::EndOfSpeech) => {
@@ -327,6 +364,13 @@ fn run_worker<F: Fn(VoiceCaptureEvent)>(
                     .unwrap_or_else(|| default_output_dir.clone());
                 max_duration = Duration::from_secs(u64::from(new_cfg.max_duration_secs.max(1)));
             }
+            Ok(WorkerMsg::UpdateRouting(new_routing)) => {
+                if session.is_some() {
+                    pending_routing = Some(new_routing);
+                } else {
+                    routing = new_routing;
+                }
+            }
             Ok(WorkerMsg::Shutdown) | Err(mpsc::RecvTimeoutError::Disconnected) => {
                 let still_enabled = enabled.load(Ordering::Acquire);
                 finish_session(
@@ -334,6 +378,7 @@ fn run_worker<F: Fn(VoiceCaptureEvent)>(
                     &mut decoder,
                     &output_dir,
                     still_enabled,
+                    &routing,
                     &emit,
                 );
                 break;
@@ -352,8 +397,12 @@ fn run_worker<F: Fn(VoiceCaptureEvent)>(
                             &mut decoder,
                             &output_dir,
                             still_enabled,
+                            &routing,
                             &emit,
                         );
+                        if let Some(next) = pending_routing.take() {
+                            routing = next;
+                        }
                     }
                 } else {
                     end_of_speech_at = None;
@@ -363,9 +412,16 @@ fn run_worker<F: Fn(VoiceCaptureEvent)>(
     }
 }
 
-fn discard_session(session: &mut Option<ActiveSession>, decoder: &mut VoiceDecoder) {
+fn discard_session<F: Fn(VoiceCaptureEvent)>(
+    session: &mut Option<ActiveSession>,
+    decoder: &mut VoiceDecoder,
+    emit: &F,
+) {
     if session.take().is_some() {
         tracing::debug!("discarding in-progress voice session because capture is disabled");
+        emit(VoiceCaptureEvent::Discarded {
+            reason: String::new(),
+        });
     }
     decoder.reset_stream();
 }
@@ -375,6 +431,7 @@ fn finish_session<F: Fn(VoiceCaptureEvent)>(
     decoder: &mut VoiceDecoder,
     output_dir: &Path,
     capture_enabled: bool,
+    routing: &VoiceRouting,
     emit: &F,
 ) {
     let Some(active) = session.take() else {
@@ -382,9 +439,18 @@ fn finish_session<F: Fn(VoiceCaptureEvent)>(
         return;
     };
     let mut active = active;
-    decoder.flush_tail(&mut active.samples);
+    let sample_rate = wav::sample_rate_from_codecs(decoder.codecs);
+    let mut tail = Vec::new();
+    decoder.flush_tail(&mut tail);
+    if routing.has_vmic() {
+        routing.fanout_chunk(&tail, sample_rate);
+    }
+    active.samples.extend_from_slice(&tail);
     if !capture_enabled {
         tracing::debug!("discarding voice session because capture is disabled");
+        emit(VoiceCaptureEvent::Discarded {
+            reason: String::new(),
+        });
         return;
     }
     if active.samples.len() < SAMPLES_PER_DEFAULT_FRAME {
@@ -392,10 +458,12 @@ fn finish_session<F: Fn(VoiceCaptureEvent)>(
             samples = active.samples.len(),
             "silently discarding short/empty voice session"
         );
+        emit(VoiceCaptureEvent::Discarded {
+            reason: String::new(),
+        });
         return;
     }
 
-    let sample_rate = wav::sample_rate_from_codecs(decoder.codecs);
     let now = SystemTime::now();
     // Opt-in raw dump (SOFADEC_DEBUG_RAW=1) pairs the pre-DSP PCM with the
     // processed WAV under raw/<same-stem>.wav for offline algorithm tuning.
@@ -406,6 +474,14 @@ fn finish_session<F: Fn(VoiceCaptureEvent)>(
         }
     }
     postprocess(&mut active.samples, sample_rate);
+    if routing.route_finished(active.button, active.mode, &active.samples, sample_rate)
+        == FinishedRoute::AsrDelivered
+    {
+        emit(VoiceCaptureEvent::Discarded {
+            reason: String::new(),
+        });
+        return;
+    }
     let duration_ms = (active.samples.len() as u64).saturating_mul(1_000) / u64::from(sample_rate);
     match wav::write_wav_at(output_dir, sample_rate, &active.samples, now) {
         Ok(path) => emit(VoiceCaptureEvent::Saved { path, duration_ms }),

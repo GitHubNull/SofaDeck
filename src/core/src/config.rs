@@ -73,6 +73,7 @@ impl ConfigStore {
             return Err(ConfigError::UnsupportedVersion(doc.schema_version));
         }
         doc.schema_version = SETTINGS_SCHEMA_VERSION;
+        doc.normalize();
         Ok(doc)
     }
 

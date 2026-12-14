@@ -65,6 +65,14 @@ fn seed_store(
     let mut settings = SettingsDoc::with_current_version();
     settings.tray.enabled = false;
     settings.voice_capture.enabled = true;
+    settings.voice_slots.insert(
+        ButtonId::Mic,
+        sofadec_core::VoiceSlotSettings {
+            enabled: true,
+            mode: sofadec_core::VoiceMode::Record,
+            latch: true,
+        },
+    );
 
     store.save_key_bindings(&bindings).unwrap();
     store.save_profiles(&profiles).unwrap();

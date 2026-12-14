@@ -264,6 +264,8 @@ fn settings_roundtrip_and_partial_yaml_uses_defaults() {
     let mut settings = store.load_settings().unwrap();
     settings.voice_capture.enabled = true;
     settings.voice_capture.output_dir = Some(dir.path().join("recs"));
+    settings.normalize();
+    assert!(settings.voice_slots.contains_key(&ButtonId::Mic));
     store.save_settings(&settings).unwrap();
     assert_eq!(store.load_settings().unwrap(), settings);
 

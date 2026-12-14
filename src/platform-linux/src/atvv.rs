@@ -4,9 +4,10 @@
 //! service `ab5e0001` instead of the HID report map: pressing it sends
 //! `START_SEARCH (0x08)` on the control characteristic and releasing sends
 //! `AUDIO_STOP (0x00)`. This module negotiates ATVV v1.0 (headerless continuous
-//! ADPCM) with a v0.4 fallback (`MIC_OPEN`/`MIC_CLOSE`, self-contained 6-byte
-//! header frames), and forwards key transitions to the engine plus raw audio
-//! packets, capabilities, and sync markers to the voice capture worker.
+//! ADPCM) with a v0.4 fallback (self-contained 6-byte header frames), and
+//! forwards key transitions to the engine plus raw audio packets, capabilities,
+//! and sync markers to the voice capture worker. Host mic commands
+//! (`MIC_OPEN`/`MIC_CLOSE`/keepalive) are coordinated by [`AtvvMicController`].
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -17,6 +18,7 @@ use bluer::gatt::remote::CharacteristicWriteRequest;
 use bluer::{DeviceEvent, DeviceProperty, Uuid};
 use futures_util::StreamExt;
 
+use crate::atvv_mic::{AtvvMicController, VoiceBridgeHandle, VoiceDeviceCommand};
 use crate::voice::AudioEvent;
 use crate::voice::adpcm::{MAX_FRAME_LEN, MIN_FRAME_LEN};
 
@@ -40,10 +42,9 @@ fn write_command() -> CharacteristicWriteRequest {
     }
 }
 
-/// Builds the v0.4 `MIC_OPEN` command for the negotiated codec.
-pub fn mic_open_command(caps: &AtvvCaps) -> [u8; 3] {
-    [0x0c, 0x00, caps.codec_id()]
-}
+pub use crate::atvv_mic::{
+    mic_close_command, mic_keepalive_command, mic_open_command, parse_audio_start,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VoiceKeyEvent {
@@ -187,10 +188,15 @@ impl CharStream {
     }
 }
 
-pub fn spawn_voice_bridge<F>(stop: Arc<AtomicBool>, emit: F, audio: Option<AudioSink>)
+pub fn spawn_voice_bridge<F>(
+    stop: Arc<AtomicBool>,
+    emit: F,
+    audio: Option<AudioSink>,
+) -> VoiceBridgeHandle
 where
     F: Fn(VoiceKeyEvent) + Send + 'static,
 {
+    let (handle, cmd_rx) = VoiceBridgeHandle::channel();
     let spawned = std::thread::Builder::new()
         .name("sofadec-atvv".into())
         .spawn(move || {
@@ -204,14 +210,20 @@ where
                     return;
                 }
             };
-            rt.block_on(run(stop, emit, audio));
+            rt.block_on(run(stop, emit, audio, cmd_rx));
         });
     if let Err(e) = spawned {
         tracing::warn!("ATVV bridge: cannot spawn thread: {e}");
     }
+    handle
 }
 
-async fn run<F: Fn(VoiceKeyEvent)>(stop: Arc<AtomicBool>, emit: F, audio: Option<AudioSink>) {
+async fn run<F: Fn(VoiceKeyEvent)>(
+    stop: Arc<AtomicBool>,
+    emit: F,
+    audio: Option<AudioSink>,
+    cmd_rx: async_channel::Receiver<VoiceDeviceCommand>,
+) {
     let session = match bluer::Session::new().await {
         Ok(s) => s,
         Err(e) => {
@@ -234,6 +246,7 @@ async fn run<F: Fn(VoiceKeyEvent)>(stop: Arc<AtomicBool>, emit: F, audio: Option
             &stop,
             &emit,
             audio.as_ref(),
+            &cmd_rx,
             &mut sessions,
             &mut caps,
         )
@@ -252,6 +265,7 @@ async fn listen_once<F: Fn(VoiceKeyEvent)>(
     stop: &AtomicBool,
     emit: &F,
     audio: Option<&AudioSink>,
+    cmd_rx: &async_channel::Receiver<VoiceDeviceCommand>,
     sessions: &mut u32,
     caps: &mut Option<AtvvCaps>,
 ) -> Result<(), String> {
@@ -323,6 +337,11 @@ async fn listen_once<F: Fn(VoiceKeyEvent)>(
     let session_id = *sessions;
     let attached_at = Instant::now();
     let mut rx_packets = 0u32;
+    let mut mic_ctl = AtvvMicController::default();
+    if let Some(cached) = *caps {
+        mic_ctl.set_caps(cached);
+    }
+    let mut last_audio_at = Instant::now();
     tracing::info!("ATVV voice bridge attached (session #{session_id})");
     loop {
         if stop.load(Ordering::Relaxed) {
@@ -332,6 +351,7 @@ async fn listen_once<F: Fn(VoiceKeyEvent)>(
             item = events.next() => {
                 match item {
                     Some(data) => {
+                        let now = Instant::now();
                         if let Some(parsed) = parse_caps_resp(&data) {
                             tracing::info!(
                                 version = format_args!("{:#06x}", parsed.version),
@@ -340,6 +360,7 @@ async fn listen_once<F: Fn(VoiceKeyEvent)>(
                                 "ATVV capabilities negotiated"
                             );
                             *caps = Some(parsed);
+                            mic_ctl.set_caps(parsed);
                             if let Some(sink) = audio {
                                 sink(AudioEvent::Caps {
                                     version: parsed.version,
@@ -358,9 +379,15 @@ async fn listen_once<F: Fn(VoiceKeyEvent)>(
                                     tracing::warn!("ATVV bridge: v0.4 mic handshake write failed: {e}");
                                 }
                             }
+                            if let Some(cmd) = mic_ctl.on_control(&data, now) {
+                                let _ = tx.write_ext(&cmd, &write_command()).await;
+                            }
                             emit(event);
-                        } else if data.first() == Some(&0x04) {
+                        } else if parse_audio_start(&data).is_some() {
                             tracing::debug!(?data, "ATVV AUDIO_START");
+                            if let Some(cmd) = mic_ctl.on_control(&data, now) {
+                                let _ = tx.write_ext(&cmd, &write_command()).await;
+                            }
                             if let Some(sink) = audio {
                                 sink(AudioEvent::SessionStart);
                             }
@@ -391,6 +418,7 @@ async fn listen_once<F: Fn(VoiceKeyEvent)>(
                 match packet {
                     Some(data) => {
                         rx_packets += 1;
+                        last_audio_at = Instant::now();
                         if rx_packets <= 4 {
                             tracing::debug!(
                                 len = data.len(),
@@ -411,6 +439,14 @@ async fn listen_once<F: Fn(VoiceKeyEvent)>(
                     }
                 }
             }
+            cmd = cmd_rx.recv() => {
+                if let Ok(cmd) = cmd
+                    && let Some(bytes) = mic_ctl.on_command(cmd, Instant::now())
+                    && let Err(e) = tx.write_ext(&bytes, &write_command()).await
+                {
+                    tracing::debug!("ATVV bridge: mic command write failed: {e}");
+                }
+            }
             link_event = link.next() => {
                 match link_event {
                     Some(DeviceEvent::PropertyChanged(DeviceProperty::Connected(false))) => {
@@ -424,7 +460,13 @@ async fn listen_once<F: Fn(VoiceKeyEvent)>(
                     None => return Err("device event stream closed".to_string()),
                 }
             }
-            () = tokio::time::sleep(STOP_POLL) => {}
+            () = tokio::time::sleep(STOP_POLL) => {
+                if let Some(bytes) = mic_ctl.tick(Instant::now(), last_audio_at)
+                    && let Err(e) = tx.write_ext(&bytes, &write_command()).await
+                {
+                    tracing::debug!("ATVV bridge: keepalive write failed: {e}");
+                }
+            }
         }
     }
 }

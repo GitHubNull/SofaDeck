@@ -1,7 +1,7 @@
 use async_channel::Sender;
 use gpui_kit::*;
-use sofadec_core::SettingsDoc;
-use sofadec_engine::EngineEvent;
+use sofadec_core::{ButtonId, SettingsDoc, VoiceMode, VoiceSlotSettings};
+use sofadec_engine::{EngineCommand, EngineEvent};
 use sofadec_platform::{AutoLaunch, TrayCommand, TrayIcon, VoiceCaptureEvent};
 use sofadec_platform_linux::autostart::XdgAutoLaunch;
 use sofadec_platform_linux::single_instance::PrimaryInstance;
@@ -123,9 +123,23 @@ impl DeckApp {
                 }
                 VoiceCaptureEvent::Discarded { reason } => {
                     self.recording_active = false;
-                    self.errors.push(format!("语音录制未保存: {reason}"));
+                    if !reason.is_empty() {
+                        self.errors.push(format!("语音录制未保存: {reason}"));
+                    }
                 }
             },
+            EngineEvent::VoiceSessionState(state) => {
+                self.voice_session_state = state;
+            }
+            EngineEvent::VoiceModeChanged { button, mode } => {
+                if let Some(store) = &self.store
+                    && let Ok(settings) = store.load_settings()
+                {
+                    self.settings = settings;
+                }
+                self.pending_voice_mode_toast =
+                    Some(format!("{}：已切换为{}", button.label(), mode.label()));
+            }
             EngineEvent::Error(msg) => {
                 if !self.errors.contains(&msg) {
                     self.errors.push(msg);
@@ -147,6 +161,11 @@ impl DeckApp {
     #[doc(hidden)]
     pub fn set_recording_opener(&mut self, opener: RecordingOpener) {
         self.recording_opener = Some(opener);
+    }
+
+    #[doc(hidden)]
+    pub fn pending_toast_for_test(&self) -> Option<&str> {
+        self.pending_voice_mode_toast.as_deref()
     }
 
     pub fn set_tray_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
@@ -183,13 +202,57 @@ impl DeckApp {
     }
 
     pub fn set_voice_capture_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
-        self.settings.voice_capture.enabled = enabled;
+        self.set_voice_slot_enabled(ButtonId::Mic, enabled, cx);
+    }
+
+    pub fn set_voice_slot_enabled(
+        &mut self,
+        button: ButtonId,
+        enabled: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.settings.voice_slots.entry(button).or_default().enabled = enabled;
+        self.sync_voice_settings(cx);
+    }
+
+    pub fn set_voice_slot_mode(
+        &mut self,
+        button: ButtonId,
+        mode: VoiceMode,
+        cx: &mut Context<Self>,
+    ) {
+        self.settings.voice_slots.entry(button).or_default().mode = mode;
+        self.sync_voice_settings(cx);
+    }
+
+    pub fn set_voice_slot_latch(&mut self, button: ButtonId, latch: bool, cx: &mut Context<Self>) {
+        self.settings.voice_slots.entry(button).or_default().latch = latch;
+        self.sync_voice_settings(cx);
+    }
+
+    pub fn add_voice_slot(&mut self, button: ButtonId, cx: &mut Context<Self>) {
+        self.settings.voice_slots.insert(
+            button,
+            VoiceSlotSettings {
+                enabled: true,
+                mode: VoiceMode::Record,
+                latch: true,
+            },
+        );
+        self.sync_voice_settings(cx);
+    }
+
+    pub fn remove_voice_slot(&mut self, button: ButtonId, cx: &mut Context<Self>) {
+        self.settings.voice_slots.remove(&button);
+        self.sync_voice_settings(cx);
+    }
+
+    fn sync_voice_settings(&mut self, cx: &mut Context<Self>) {
+        self.settings.normalize();
         if let Some(engine) = &self.engine {
             let _ = engine
                 .commands
-                .send(sofadec_engine::EngineCommand::UpdateSettings(
-                    self.settings.clone(),
-                ));
+                .send(EngineCommand::UpdateSettings(self.settings.clone()));
         }
         self.persist_settings(cx);
     }

@@ -81,6 +81,12 @@ impl Engine {
         action: &Action,
         hold: bool,
     ) -> Result<(), PlatformError> {
+        if matches!(action, Action::VoiceModeCycle) {
+            if !hold {
+                self.cycle_voice_mode(button);
+            }
+            return Ok(());
+        }
         let label = action.label();
         let res = if hold {
             self.executor.hold_start(action)

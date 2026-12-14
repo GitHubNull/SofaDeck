@@ -42,7 +42,7 @@
 
 > **真机键码说明**：Google Chromecast Voice Remote（`18d1:9450`）的方向盘中心 OK 键发送的是 `KEY_SELECT`（evdev 353）而非 `KEY_ENTER`；YouTube / Netflix 快捷键发送 `0x24c`（588）/ `0x24d`（589）。
 >
-> **语音键的触发方式**：语音键不走标准 HID 键盘通道，而是走遥控器的 ATVV 蓝牙私有语音通道。SofaDeck 引擎内置了 ATVV 桥接（连接时自动完成握手），按下语音键即发 `START_SEARCH`、松开发 `AUDIO_STOP`，因此语音键可以像其他键一样绑定单击/双击/长按动作。**v1 只取按键事件，不采集语音音频**（语音识别属 v2 规划）。完整协议细节见 [../dev/06-keycodes.md](../dev/06-keycodes.md)。
+> **语音键的触发方式**：语音键不走标准 HID 键盘通道，而是走遥控器的 ATVV 蓝牙私有语音通道。SofaDeck 引擎内置了 ATVV 桥接（连接时自动完成握手），按下语音键即发 `START_SEARCH`、松开发 `AUDIO_STOP`，因此语音键可以像其他键一样绑定单击/双击/长按动作，同时可在「设置 → 语音槽位与采集」中开启语音采集/锁存（见 [05 语音采集与语音槽位](05-voice-capture.md)）。完整协议细节见 [../dev/06-keycodes.md](../dev/06-keycodes.md)。
 
 ## 3. 在图形界面中编辑映射
 
@@ -72,6 +72,7 @@
 
 - `system_volume_up`、`system_volume_down`、`system_volume_mute`
 - `play_pause`
+- `voice_mode_cycle`：循环切换语音槽位的出口模式（`本地录音 → 语音识别 → 虚拟麦克风`），立即写入 `settings.yaml` 并弹出通知；若正在采集，先用原模式完成本次收尾再切换。不允许放入 `composite` 组合动作。详见 [05 语音采集与语音槽位](05-voice-capture.md)。
 
 ### 鼠标
 

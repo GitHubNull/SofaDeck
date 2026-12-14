@@ -6,6 +6,7 @@ use directories::ProjectDirs;
 use sofadec_core::ConfigStore;
 use sofadec_platform::VoiceCaptureEvent;
 use sofadec_platform_linux::atvv::{self, AudioSink, VoiceKeyEvent};
+use sofadec_platform_linux::atvv_mic::VoiceBridgeHandle;
 use sofadec_platform_linux::voice::{CaptureHandle, WorkerMsg, spawn_capture_worker};
 
 pub(crate) fn default_recordings_dir(store: &ConfigStore) -> PathBuf {
@@ -19,7 +20,7 @@ pub(crate) fn start_voice_pipeline(
     stop: Arc<AtomicBool>,
     on_key: impl Fn(VoiceKeyEvent) + Send + 'static,
     on_event: impl Fn(VoiceCaptureEvent) + Send + 'static,
-) -> Option<CaptureHandle> {
+) -> (Option<CaptureHandle>, VoiceBridgeHandle) {
     let settings = store.load_settings().unwrap_or_default();
     let capture = spawn_capture_worker(
         settings.voice_capture,
@@ -30,6 +31,6 @@ pub(crate) fn start_voice_pipeline(
     let sink: AudioSink = Arc::new(move |event| {
         let _ = audio_tx.send(WorkerMsg::Audio(event));
     });
-    atvv::spawn_voice_bridge(stop, on_key, Some(sink));
-    Some(capture)
+    let bridge = atvv::spawn_voice_bridge(stop, on_key, Some(sink));
+    (Some(capture), bridge)
 }

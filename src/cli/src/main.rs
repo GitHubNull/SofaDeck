@@ -227,6 +227,12 @@ fn cmd_run() -> anyhow::Result<()> {
                 ),
                 EngineEvent::ActionExecuted { label, .. } => tracing::debug!("action: {label}"),
                 EngineEvent::VoiceCapture(v) => println!("[voice] {v:?}"),
+                EngineEvent::VoiceModeChanged { button, mode } => {
+                    println!("[voice] mode {} -> {}", button.label(), mode.label());
+                }
+                EngineEvent::VoiceSessionState(state) => {
+                    tracing::debug!(?state, "voice session state changed");
+                }
                 EngineEvent::Error(msg) => eprintln!("[error] {msg}"),
                 EngineEvent::Ready => tracing::info!("engine ready"),
             }

@@ -10,10 +10,12 @@ v1 的 ATVV 桥只转发语音键按下/松开事件；v2 在同一条 BlueZ D-B
                       sofadec-atvv 线程（current-thread tokio）
                       atvv.rs::listen_once（WriteOp::Command 写 TX）
                       ├─ CTL(ab5e0004): 0x08/0x00 → VoiceKeyEvent → 引擎手势
-                      │               （v0.4 额外回写 MIC_OPEN 0x0c / MIC_CLOSE 0x0d）
+                      │               （v0.4 按住握手回写 MIC_OPEN 0x0c / AUDIO_STOP）
                       │               0x0b…       → AudioEvent::Caps → worker
                       │               0x04…       → AudioEvent::SessionStart → worker
                       │               0x0a…       → AudioEvent::Sync{seq,predictor,step_index} → worker
+                      ├─ TX 命令通道: 引擎锁存/收尾 → atvv_mic.rs::AtvvMicController
+                      │               → 回写 MIC_OPEN(0x0c) / MIC_CLOSE(0x0d) / 保活(0x0e)
                       └─ RX (ab5e0003): 原始包     → AudioEvent::Packet → worker
                                               │ mpsc<WorkerMsg>
                                               ▼
@@ -21,21 +23,35 @@ v1 的 ATVV 桥只转发语音键按下/松开事件；v2 在同一条 BlueZ D-B
                       VoiceDecoder:
                         v1.0: 按 frame_len 切无头帧，IMA 状态跨帧连续（0x04 复位 / 0x0a 立即复位并丢弃残缺半帧）
                         v0.4: reassemble.rs 逐字节重同步 6B 头帧，adpcm.rs 每帧独立解码
+                        实时分发: routing.rs::fanout_chunk（有界 SyncSender try_send，满/断开即丢弃，绝不阻塞解码）
                         收尾: 松手后等待最多 150ms 尾包排空窗口 → dsp.rs 去直流/隆隆声 + 辅音 EQ +
                         低架 + 自动响度均衡/降噪门限/软限幅 → noise.rs STFT 谱降噪 →
                         plosive.rs 喷麦/过载抑制 → deesser.rs 去齿音 → 峰值限幅 → 首尾淡化
-                      wav.rs:       暂存缓冲 → hound 写 .tmp → rename .wav
-                                              │ VoiceCaptureEvent
+                        出口路由: mode=asr 且 ASR 接收端在线 → Utterance；否则回退 hound 原子写 WAV
+                                              │ VoiceCaptureEvent（Saved / 静默 Discarded）
                                               ▼
-                            EngineEvent::VoiceCapture → DeckApp 设备页状态行
+                            Engine::handle_voice_capture_event → 复位锁存 → DeckApp 状态行
 ```
 
-- **按键与音频并行**：`InternalEvent::Voice(Pressed/Released)` 照旧驱动 `GestureEngine`（`ButtonId::Mic`）；`AudioEvent` 走独立 mpsc 通道进入 `CaptureWorker`，互不阻塞。
+### 语音槽位、短按锁存与多出口路由（v0.4.1）
+
+- **语音槽位（`SettingsDoc::voice_slots`）**：`BTreeMap<ButtonId, VoiceSlotSettings { enabled, mode: record|asr|vmic, latch }>`。`SettingsDoc::normalize()` 在 `voice_slots` 为空且旧字段 `voice_capture.enabled == true` 时迁移出 `mic` 槽位（`record` + `latch: false`），并令 `voice_capture.enabled = 任一槽位 enabled`；显式 `enabled: false` 的槽位不会被覆盖。
+- **短按锁存（`core/src/voice_gesture.rs`）**：纯状态机 `Idle / Holding / Latched`，阈值 `DEFAULT_TAP_MAX = LONG_PRESS_DELAY = 550ms`（严格 `< 550ms` 且 `latch=true` 才锁存）。`Idle` 按下即 `Open`；`Holding` 短按松开为 `Latch`，长按或 `latch=false` 松开为 `Close`；`Latched` 再次按下即 `Close`（松手忽略）。
+- **锁存期间的遥控器开麦保持（`platform-linux/src/atvv_mic.rs`）**：Chromecast 固件的物理按住流（HTT，`AUDIO_START [0x04, 0x03, codec, stream_id]`）会在松手（`AUDIO_STOP [0x00, 0x02]`）时立即停止推流。`Engine` 在 `Holding → Latched` 时经 `VoiceBridgeHandle` 发送 `OpenMic`，由 `AtvvMicController` 在无活动流且未在途请求时回写 `MIC_OPEN [0x0c, 0x00]`，遥控器随后以软件流 `AUDIO_START [0x04, 0x00, codec, 0x00]` 继续推流（解码器随 `SessionStart` 复位、PCM 拼入同一会话）；若锁存期间设备再次停流，下一次松开/通知会再次触发 `OpenMic`。再次短按（`End`）、长按松手、超时落盘（`Saved`/`Discarded`）或断连均发送 `CloseMic` → `MIC_CLOSE [0x0d, stream_id]`（v1.0 使用完整 8 位流计数器；若在 `AUDIO_START` 前取消，迟到的软件流回包会被立即关闭）。v1.0 流每 20s（`KEEPALIVE_INTERVAL`）在音频活跃时回写 `[0x0e, stream_id]` 保活，避免超过 20s 的录音被固件强制截断。
+- **会话协调器（`engine/src/voice_session.rs`）**：`VoiceSessionCoordinator` 强制**单所有者互斥**（一个槽位按住/锁存期间，其他语音槽位的语音边沿被忽略，普通按键映射仍并行触发）。配置热更新若移除或修改了当前 owner 的槽位，立即 `End`；`Saved` / `Discarded` / `DeviceGone` 均复位锁存。状态变化（含 `Holding → Latched`）经 `EngineEvent::VoiceSessionState` 推送给 UI。
+- **出口路由（`voice/routing.rs`）**：
+  - `fanout_chunk(&[i16], sample_rate)`：仅在样本非空且配置了 `vmic_tx`（`mpsc::SyncSender<PcmChunk>`）时 `try_send`；消费者滞后或断开只记 `debug` 并丢弃，绝不反压 ATVV 解码循环。
+  - `route_finished(button, mode, samples, sample_rate)`：当 `mode == Asr` 且 `asr_tx` 发送成功时返回 `FinishedRoute::AsrDelivered`（不落 WAV，发静默 `Discarded` 复位锁存）；否则返回 `WavFallback` 写出 WAV。
+  - **在途会话路由不变量**：会话进行中收到 `WorkerMsg::UpdateRouting` 会暂存到 `pending_routing`，待 `finish_session` 完成后才生效。这保证用 `voice_mode_cycle` 结束一段锁存中的 ASR 会话时，本次语音仍投递给 ASR，而不会被中途切换降级成 WAV。
+- **终端事件契约**：`EndOfSpeech` 前没有任何音频包的空会话不产生任何事件；一旦发出过 `Started`，会话结束必定伴随 `Saved` 或 `Discarded`（空/短会话、被禁用中断、ASR 成功投递均为 `reason: ""` 的静默 `Discarded`，UI 不弹错误，仅用于引擎复位锁存）。
+- **语音模式切换（`Action::VoiceModeCycle`）**：`Engine::cycle_voice_mode` 解析目标槽位（请求键槽位 → 当前 owner → `Mic` → 首个启用槽位），复位锁存并结束在途会话，循环 `Record → Asr → Vmic` 后原子写入 `settings.yaml`、同步 worker 配置与路由，发出 `VoiceModeChanged`（UI 右下角通知）。该动作在 `Action::validate()` 中被禁止嵌套进 `Composite`。
+
+- **按键与音频并行**：`InternalEvent::Voice(Pressed/Released)` 与 evdev 原始按键统一进入 `Engine::handle_button_edge`，并行驱动 `VoiceSessionCoordinator` 与 `GestureEngine`；`AudioEvent` 走独立 mpsc 通道进入 `CaptureWorker`，互不阻塞。
 - **高频音频订阅（`CharStream`）**：50 包/秒的 RX 音频若走 D-Bus `StartNotify`（`PropertiesChanged` 信号），在系统繁忙时会被 BlueZ/D-Bus 合并或丢弃，造成录音断续。因此 `atvv.rs` 优先调用 `ch.notify_io()`（BlueZ `AcquireNotify`，内核 ATT 直达独立 `UnixDatagram` socket，取消安全）；老版本 BlueZ 不支持时自动回退 `ch.notify()`。
 - **结束双保险与尾包排空**：
   1. 引擎收到 `VoiceKeyEvent::Released` 时向 worker 发送 `WorkerMsg::EndOfSpeech`。worker 不会立即封盘，而是开启 **150ms**（`TAIL_DRAIN_WINDOW`）排空窗口，接收松手瞬间仍在蓝牙链路中飞行的尾部 RX 包，避免最后一个词被截断。
   2. 若断连导致 `Released` 丢失，RX 静默超过 **600ms**（`INACTIVITY_TIMEOUT`）或超过 `max_duration_secs` 也会自动收尾保存。
-- **空会话过滤**：按 YouTube/Netflix 等键时遥控器会补发防御性 `AUDIO_STOP`，此时没有音频帧；worker 在累计样本不足一帧（257）时静默丢弃，不产生垃圾文件。
+- **空会话过滤**：按 YouTube/Netflix 等键时遥控器会补发防御性 `AUDIO_STOP`，此时没有任何音频包，worker 直接忽略；若已收到音频包但累计样本不足 257（一帧），则发静默 `Discarded { reason: "" }` 复位锁存，不产生垃圾文件。
 
 ## 2. 能力协商与采样率（ATVV v1.0 优先，v0.4 回退）
 
@@ -54,9 +70,10 @@ GET_CAPS = 0a | 01 00 (请求 v1.0) | 00 (保留) | 03 (codec 位掩码: 8k|16k)
 
 采样率由 `codecs` 决定：`0x0001` → 8000 Hz，`0x0002` → 16000 Hz；未收到协商结果时回落 **16000 Hz** 并记录 `warn`。
 
-### v0.4 额外的麦克风开关握手
+### 麦克风开关握手（v0.4 按住握手 / v1.0 锁存重开）
 
-若协商结果为 `version < 0x0100`，主机必须在收到 `START_SEARCH (0x08)` 时回写 `MIC_OPEN = [0x0c, 0x00, codec_id]`（`0x02`=16kHz，`0x01`=8kHz），收到 `AUDIO_STOP (0x00)` 时回写 `MIC_CLOSE = [0x0d]`；缺少 `MIC_OPEN` 时 v0.4 固件不会输出有效音频。v1.0 物理按住说话（HTT）由遥控器主动发 `AUDIO_START`，无需 `MIC_OPEN`。
+- **v0.x**：主机必须在收到 `START_SEARCH (0x08)` 时回写 `MIC_OPEN = [0x0c, 0x00, codec_id]`（`0x02`=16kHz，`0x01`=8kHz），收到 `AUDIO_STOP (0x00)` 时回写 `MIC_CLOSE = [0x0d]`；缺少 `MIC_OPEN` 时 v0.4 固件不会输出有效音频。
+- **v1.0**：物理按住说话（HTT）由遥控器主动发 `AUDIO_START`，按下时**不**回写 `MIC_OPEN`，以免打断物理流；仅在短按锁存（或锁存流被设备中断）时回写 `MIC_OPEN = [0x0c, 0x00]` 切换为软件持续流，并在会话结束时回写 `MIC_CLOSE = [0x0d, stream_id]`（详见 §1 `atvv_mic.rs`）。
 
 ## 3. 帧格式与 IMA/DVI ADPCM 解码
 
@@ -111,9 +128,9 @@ GET_CAPS = 0a | 01 00 (请求 v1.0) | 00 (保留) | 03 (codec 位掩码: 8k|16k)
 
 ## 5. 运行期开关与测试
 
-- `settings.yaml` 的 `voice_capture.enabled` 默认为 `false`。切换时 UI 发送 `EngineCommand::UpdateSettings`，引擎调用 `CaptureHandle::update_config`（`Arc<AtomicBool>` 控制开关 + `WorkerMsg::UpdateConfig` 更新目录与时长，无需重启 worker 线程）。
+- `settings.yaml` 的 `voice_slots` 控制各语音键的启停、出口模式与锁存；`voice_capture.enabled` 由 `normalize()` 自动维护。切换时 UI 发送 `EngineCommand::UpdateSettings`，引擎调用 `VoiceSessionCoordinator::update_settings`、`CaptureHandle::update_config` 与 `CaptureHandle::update_routing`（`Arc<AtomicBool>` + `WorkerMsg`，无需重启 worker 线程）。
 - 在「设备」页点击「重新加载配置」时，UI 与引擎都会重新读取 `settings.yaml`，因此手动修改 `voice_capture.output_dir` / `max_duration_secs` 也会即时生效。
-- 关闭时订阅仍保留，但 worker 入口直接丢弃 `Packet` 且不发 `Started`，开销接近零。
-- 测试集中在 `test/tests/voice.rs` 与 `test/tests/atvv.rs`：v1.0 CAPS/AUDIO_STOP(2B)/AUDIO_SYNC 解析、v1.0 无头连续流任意 BLE 分包、SessionStart 复位、Sync 立即复位并丢弃残缺半帧、松手 150ms 尾包排空、尾帧冲刷、`dsp.rs` 高通/辅音存在感/响度归一/停顿降噪/软限幅/峰值限幅、`noise.rs` 平稳噪声抑制与语音保留、`plosive.rs` 次低频喷麦与宽带过载双路径闪避（含 110Hz 低音元音免误压、短促喷麦前沿在退出 16ms 前视窗口前被抑制、闪避后恢复）、`deesser.rs` 2–8kHz 齿音软化与元音透明性、句间宽带噪声门限压制、首尾淡化、v0.4 静音帧黄金解码、非法帧拒绝、不等分切片重组、丢包重同步、hound 读回校验、开关即时切换与最长时长截断。
+- 没有任何启用槽位时订阅仍保留，但 worker 入口直接丢弃 `Packet` 且不发 `Started`，开销接近零。
+- 测试分布在 `test/tests/voice.rs`、`test/tests/atvv.rs`、`test/tests/voice_gesture.rs` 与 `test/tests/voice_routing.rs`：锁存全边沿与 550ms 排他边界、双键互斥、配置迁移幂等与显式禁用保留、模式循环落盘往返、`voice_mode_cycle` fail-closed 与组合嵌套拒绝、fanout 背压丢弃、ASR/WAV 路由与在途路由保持、空/短会话零投递、最长时长截断、引擎级锁存 + `voice_mode_cycle` 收尾全链路，以及全部解码与 DSP 回归。
 
 上一篇：[06 遥控器键码参考](06-keycodes.md) · 下一篇：[08 系统托盘与开机自启](08-tray-and-autostart.md)

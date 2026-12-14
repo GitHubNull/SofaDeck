@@ -9,6 +9,7 @@ pub mod mapping;
 pub mod profile;
 pub mod router;
 pub mod settings;
+pub mod voice_gesture;
 
 pub use action::{Action, ActionError, CloseMode, FocusMode, MAX_COMPOSITE_STEPS};
 pub use backup::{backup_config_dir, list_backups};
@@ -21,6 +22,10 @@ pub use profile::{AppProfile, AppProfilesDoc, KeyBindingsDoc};
 pub use router::Router;
 pub use settings::{
     AutolaunchSettings, SETTINGS_SCHEMA_VERSION, SettingsDoc, TraySettings, VoiceCaptureSettings,
+    VoiceMode, VoiceSlotSettings,
+};
+pub use voice_gesture::{
+    DEFAULT_TAP_MAX, VoiceGestureDecision, VoiceGestureLatch, VoiceGestureState,
 };
 
 use button::ButtonTrigger as Trigger;

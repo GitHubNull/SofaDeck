@@ -66,6 +66,7 @@ fn presets() -> &'static [Preset] {
             Preset::simple("系统音量 −", Action::SystemVolumeDown),
             Preset::simple("系统静音", Action::SystemVolumeMute),
             Preset::simple("播放 / 暂停", Action::PlayPause),
+            Preset::simple("语音模式切换", Action::VoiceModeCycle),
             Preset::simple("鼠标左键单击", Action::MouseLeftClick),
             Preset::simple("鼠标右键单击", Action::MouseRightClick),
             Preset::simple("鼠标中键单击", Action::MouseMiddleClick),

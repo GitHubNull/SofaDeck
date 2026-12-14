@@ -8,7 +8,7 @@ use std::time::Instant;
 use async_channel::Sender;
 use sofadec_core::{
     Action, AppProfilesDoc, ButtonId, ConfigStore, GestureEngine, KeyBindingsDoc, Router,
-    SettingsDoc,
+    SettingsDoc, VoiceMode,
 };
 use sofadec_platform::{
     ActiveWindowTracker, DesktopControl, DeviceIdentity, InputInjector, InputSource, KeyState,
@@ -16,7 +16,8 @@ use sofadec_platform::{
 };
 use sofadec_platform_linux::EvdevSource;
 use sofadec_platform_linux::atvv::VoiceKeyEvent;
-use sofadec_platform_linux::voice::{CaptureHandle, WorkerMsg};
+use sofadec_platform_linux::atvv_mic::VoiceBridgeHandle;
+use sofadec_platform_linux::voice::{CaptureHandle, PcmChunk, Utterance};
 use sofadec_platform_linux::{
     KeycodeTable, UinputSink, X11DesktopControl, X11WindowTracker, find_remote_nodes,
     watch_input_nodes,
@@ -24,6 +25,7 @@ use sofadec_platform_linux::{
 
 use crate::executor::ActionExecutor;
 use crate::voice::start_voice_pipeline;
+use crate::voice_session::{VoiceSessionCoordinator, VoiceSessionState};
 
 const UDEV_ACL_RETRY_INTERVAL: std::time::Duration = std::time::Duration::from_millis(25);
 const UDEV_ACL_MAX_RETRIES: u32 = 20;
@@ -55,6 +57,8 @@ pub enum EngineEvent {
     WindowChanged(Option<WindowIdentity>),
     ActionExecuted { button: ButtonId, label: String },
     VoiceCapture(VoiceCaptureEvent),
+    VoiceModeChanged { button: ButtonId, mode: VoiceMode },
+    VoiceSessionState(VoiceSessionState),
     Error(String),
     Ready,
 }
@@ -115,7 +119,7 @@ enum InternalEvent {
 }
 
 pub struct Engine {
-    store: ConfigStore,
+    pub(crate) store: ConfigStore,
     pub(crate) router: Router,
     pub(crate) gesture: GestureEngine,
     pub(crate) executor: ActionExecutor<Box<dyn InputInjector>>,
@@ -127,8 +131,13 @@ pub struct Engine {
     stop_flag: Arc<AtomicBool>,
     open_paths: HashMap<PathBuf, u64>,
     next_device_id: u64,
-    voice_capture: Option<CaptureHandle>,
+    pub(crate) voice_capture: Option<CaptureHandle>,
+    pub(crate) voice_bridge: Option<VoiceBridgeHandle>,
     pub(crate) long_holds: HashMap<ButtonId, Action>,
+    pub(crate) settings: SettingsDoc,
+    pub(crate) voice_session: VoiceSessionCoordinator,
+    pub(crate) vmic_tx: Option<mpsc::SyncSender<PcmChunk>>,
+    pub(crate) asr_tx: Option<mpsc::Sender<Utterance>>,
 }
 
 impl Engine {
@@ -141,6 +150,8 @@ impl Engine {
         let bindings = store.load_key_bindings().unwrap_or_default();
         let profiles = store.load_profiles().unwrap_or_default();
         let overrides = store.load_keycode_overrides();
+        let settings = store.load_settings().unwrap_or_default();
+        let voice_session = VoiceSessionCoordinator::new(settings.clone());
         let (internal_tx, internal_rx) = mpsc::channel();
         Self {
             store,
@@ -156,8 +167,23 @@ impl Engine {
             open_paths: HashMap::new(),
             next_device_id: 0,
             voice_capture: None,
+            voice_bridge: None,
             long_holds: HashMap::new(),
+            settings,
+            voice_session,
+            vmic_tx: None,
+            asr_tx: None,
         }
+    }
+
+    #[doc(hidden)]
+    pub fn set_voice_sinks(
+        &mut self,
+        vmic_tx: Option<mpsc::SyncSender<PcmChunk>>,
+        asr_tx: Option<mpsc::Sender<Utterance>>,
+    ) {
+        self.vmic_tx = vmic_tx;
+        self.asr_tx = asr_tx;
     }
 
     pub fn set_desktop_factory(
@@ -198,12 +224,6 @@ impl Engine {
             Err(e) => self.report_error(format!("读取通用设置失败: {e}")),
         }
         self.emit_profile();
-    }
-
-    fn apply_settings(&self, settings: SettingsDoc) {
-        if let Some(voice) = &self.voice_capture {
-            voice.update_config(&settings.voice_capture);
-        }
     }
 
     fn rescan_devices(&mut self) {
@@ -268,7 +288,7 @@ impl Engine {
         let stop = self.stop_flag.clone();
         let tx = self.internal_tx.clone();
         let voice_tx = self.internal_tx.clone();
-        self.voice_capture = start_voice_pipeline(
+        let (capture, bridge) = start_voice_pipeline(
             &self.store,
             stop,
             move |event| {
@@ -278,6 +298,9 @@ impl Engine {
                 let _ = voice_tx.send(InternalEvent::VoiceCapture(event));
             },
         );
+        self.voice_capture = capture;
+        self.voice_bridge = Some(bridge);
+        self.sync_voice_worker();
 
         let stop = self.stop_flag.clone();
         let tx = self.internal_tx.clone();
@@ -352,23 +375,15 @@ impl Engine {
                             event.code,
                             event.state
                         );
-                        if event.state == KeyState::Pressed && !self.router.has_any_binding(button)
-                        {
-                            self.emit(EngineEvent::ActionExecuted {
-                                button,
-                                label: format!("{}（未绑定）", button.label()),
-                            });
+                        match event.state {
+                            KeyState::Pressed => {
+                                self.handle_button_edge(button, true, event.at);
+                            }
+                            KeyState::Released => {
+                                self.handle_button_edge(button, false, event.at);
+                            }
+                            KeyState::Repeat => {}
                         }
-                        let now = event.at;
-                        if event.state == KeyState::Released {
-                            self.release_button(button);
-                        }
-                        let effects = match event.state {
-                            KeyState::Pressed => self.gesture.press(button, &self.router, now),
-                            KeyState::Released => self.gesture.release(button, now),
-                            KeyState::Repeat => Vec::new(),
-                        };
-                        self.apply_effects(effects);
                     } else if event.state == KeyState::Pressed {
                         tracing::info!(
                             "unmapped remote key code={} path={}",
@@ -381,35 +396,19 @@ impl Engine {
                     if self.open_paths.remove(&path).is_some() {
                         self.emit(EngineEvent::DeviceLost(path.display().to_string()));
                     }
+                    self.handle_voice_device_gone();
                     self.release_all();
                 }
                 Some(InternalEvent::Voice(event)) => {
                     tracing::debug!("voice key via ATVV: {event:?}");
-                    if event == VoiceKeyEvent::Pressed
-                        && !self.router.has_any_binding(ButtonId::Mic)
-                    {
-                        self.emit(EngineEvent::ActionExecuted {
-                            button: ButtonId::Mic,
-                            label: format!("{}（未绑定）", ButtonId::Mic.label()),
-                        });
-                    }
-                    let now = Instant::now();
-                    let effects = match event {
-                        VoiceKeyEvent::Pressed => {
-                            self.gesture.press(ButtonId::Mic, &self.router, now)
-                        }
-                        VoiceKeyEvent::Released => {
-                            self.release_button(ButtonId::Mic);
-                            if let Some(voice) = &self.voice_capture {
-                                let _ = voice.sender().send(WorkerMsg::EndOfSpeech);
-                            }
-                            self.gesture.release(ButtonId::Mic, now)
-                        }
-                    };
-                    self.apply_effects(effects);
+                    self.handle_button_edge(
+                        ButtonId::Mic,
+                        event == VoiceKeyEvent::Pressed,
+                        Instant::now(),
+                    );
                 }
                 Some(InternalEvent::VoiceCapture(event)) => {
-                    self.emit(EngineEvent::VoiceCapture(event));
+                    self.handle_voice_capture_event(event);
                 }
                 Some(InternalEvent::WindowChanged(win)) => {
                     self.emit(EngineEvent::WindowChanged(win.clone()));

@@ -88,6 +88,8 @@ impl<I: InputInjector> ActionExecutor<I> {
             Action::SystemVolumeDown => self.tap_key(OutKey::VolumeDown),
             Action::SystemVolumeMute => self.tap_key(OutKey::VolumeMute),
             Action::PlayPause => self.tap_key(OutKey::PlayPause),
+            // Intercepted by the engine's voice session coordinator.
+            Action::VoiceModeCycle => Ok(()),
             Action::MouseLeftClick => self.tap_mouse(MouseButton::Left),
             Action::MouseRightClick => self.tap_mouse(MouseButton::Right),
             Action::MouseMiddleClick => self.tap_mouse(MouseButton::Middle),

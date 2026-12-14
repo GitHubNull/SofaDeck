@@ -1,6 +1,8 @@
 #[cfg(target_os = "linux")]
 pub mod atvv;
 #[cfg(target_os = "linux")]
+pub mod atvv_mic;
+#[cfg(target_os = "linux")]
 pub mod autostart;
 #[cfg(target_os = "linux")]
 mod evdev_source;

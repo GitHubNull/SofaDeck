@@ -338,8 +338,8 @@ fn long_press_editor_exposes_mouse_hold_but_single_click_hides_it(cx: &mut TestA
     );
     click_selector(cx, long_selector);
     click_selector(cx, "action-preset-select");
-    // Index 22 is MouseLeftHold when long-press presets are visible.
-    let downs = std::iter::repeat_n("down", 22)
+    // Index 23 is MouseLeftHold when long-press presets are visible.
+    let downs = std::iter::repeat_n("down", 23)
         .collect::<Vec<_>>()
         .join(" ");
     cx.simulate_keystrokes(&format!("{downs} enter"));
@@ -662,7 +662,7 @@ fn remote_diagram_covers_every_physical_button(cx: &mut TestAppContext) {
 fn settings_switches_persist_to_settings_yaml(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let store = ConfigStore::new(dir.path().to_path_buf());
-    let (_view, cx) = init_window(cx, store.clone());
+    let (view, cx) = init_window(cx, store.clone());
     click_selector(cx, "tab-settings");
 
     let initial = store.load_settings().unwrap();
@@ -671,9 +671,28 @@ fn settings_switches_persist_to_settings_yaml(cx: &mut TestAppContext) {
     assert!(initial.tray.close_to_tray);
     assert!(!initial.autolaunch.enabled);
 
-    click_selector(cx, "switch-voice-capture-control");
-    assert!(store.load_settings().unwrap().voice_capture.enabled);
+    view.update(cx, |app, _| {
+        app.scroll.set_offset(gpui_kit::point(px(0.), px(-2000.)));
+    });
+    draw(cx);
+    click_selector(cx, "voice-add-mic");
+    let settings = store.load_settings().unwrap();
+    assert!(settings.voice_capture.enabled);
+    assert!(settings.voice_slots[&ButtonId::Mic].enabled);
 
+    view.update(cx, |app, _| {
+        app.scroll.set_offset(gpui_kit::point(px(0.), px(-2000.)));
+    });
+    draw(cx);
+    click_selector(cx, "voice-slot-enable-mic-control");
+    let settings = store.load_settings().unwrap();
+    assert!(!settings.voice_capture.enabled);
+    assert!(!settings.voice_slots[&ButtonId::Mic].enabled);
+
+    view.update(cx, |app, _| {
+        app.scroll.set_offset(gpui_kit::point(px(0.), px(0.)));
+    });
+    draw(cx);
     click_selector(cx, "switch-tray-control");
     assert!(!store.load_settings().unwrap().tray.enabled);
 
@@ -850,4 +869,71 @@ fn profiles_export_delete_and_import_single_profile(cx: &mut TestAppContext) {
             .collect::<Vec<_>>()),
         vec!["p-term".to_string()]
     );
+}
+
+#[gpui_kit::test]
+fn voice_slots_configure_persist_and_mode_cycle_toast(cx: &mut TestAppContext) {
+    use sofadec_core::{VoiceMode, VoiceSlotSettings};
+
+    let dir = tempfile::tempdir().unwrap();
+    let store = ConfigStore::new(dir.path().to_path_buf());
+    let (view, cx) = init_window(cx, store.clone());
+    click_selector(cx, "tab-settings");
+    view.update(cx, |app, _| {
+        app.scroll.set_offset(gpui_kit::point(px(0.), px(-2000.)));
+    });
+    draw(cx);
+
+    click_selector(cx, "voice-add-mic");
+    assert!(cx.debug_bounds("voice-add-mic").is_none());
+    click_selector(cx, "voice-slot-mode-mic-asr");
+    click_selector(cx, "voice-slot-latch-mic-control");
+
+    let settings = store.load_settings().unwrap();
+    assert_eq!(
+        settings.voice_slots[&ButtonId::Mic],
+        VoiceSlotSettings {
+            enabled: true,
+            mode: VoiceMode::Asr,
+            latch: false,
+        }
+    );
+
+    view.update(cx, |app, _| {
+        app.scroll.set_offset(gpui_kit::point(px(0.), px(-2000.)));
+    });
+    draw(cx);
+    click_selector(cx, "voice-add-playpause");
+    click_selector(cx, "voice-slot-mode-playpause-vmic");
+    let settings = store.load_settings().unwrap();
+    assert_eq!(settings.voice_slots.len(), 2);
+    assert_eq!(
+        settings.voice_slots[&ButtonId::PlayPause].mode,
+        VoiceMode::Vmic
+    );
+
+    view.update(cx, |app, _| {
+        app.scroll.set_offset(gpui_kit::point(px(0.), px(-2000.)));
+    });
+    draw(cx);
+    click_selector(cx, "voice-slot-remove-playpause");
+    assert!(store.load_settings().unwrap().voice_capture.enabled);
+
+    let mut saved = store.load_settings().unwrap();
+    saved.cycle_slot_mode(ButtonId::Mic);
+    store.save_settings(&saved).unwrap();
+    view.update(cx, |app, cx| {
+        app.on_engine_event(EngineEvent::VoiceModeChanged {
+            button: ButtonId::Mic,
+            mode: VoiceMode::Vmic,
+        });
+        cx.notify();
+    });
+    draw(cx);
+    assert_eq!(
+        view.read_with(cx, |app, _| app.settings.voice_slots[&ButtonId::Mic].mode),
+        VoiceMode::Vmic
+    );
+    assert!(view.read_with(cx, |app, _| app.pending_toast_for_test().is_none()));
+    assert!(view.read_with(cx, |app, _| app.errors.is_empty()));
 }

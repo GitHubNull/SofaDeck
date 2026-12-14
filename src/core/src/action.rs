@@ -40,6 +40,7 @@ pub enum Action {
     SystemVolumeDown,
     SystemVolumeMute,
     PlayPause,
+    VoiceModeCycle,
     MouseLeftClick,
     MouseRightClick,
     MouseMiddleClick,
@@ -93,6 +94,8 @@ pub enum ActionError {
     HoldNotAllowedInComposite,
     #[error("组合动作内不允许聚焦输入框动作")]
     FocusNotAllowedInComposite,
+    #[error("组合动作内不允许语音模式切换动作")]
+    VoiceModeCycleNotAllowedInComposite,
     #[error("组合键至少需要一个按键")]
     EmptyKeyCombo,
     #[error("应用启动目标不能为空")]
@@ -163,6 +166,7 @@ impl Action {
             Action::SystemVolumeDown => "system_volume_down",
             Action::SystemVolumeMute => "system_volume_mute",
             Action::PlayPause => "play_pause",
+            Action::VoiceModeCycle => "voice_mode_cycle",
             Action::MouseLeftClick => "mouse_left_click",
             Action::MouseRightClick => "mouse_right_click",
             Action::MouseMiddleClick => "mouse_middle_click",
@@ -214,6 +218,7 @@ impl Action {
             Action::SystemVolumeDown => "系统音量 −".into(),
             Action::SystemVolumeMute => "系统静音".into(),
             Action::PlayPause => "播放 / 暂停".into(),
+            Action::VoiceModeCycle => "语音模式切换".into(),
             Action::MouseLeftClick => "鼠标左键单击".into(),
             Action::MouseRightClick => "鼠标右键单击".into(),
             Action::MouseMiddleClick => "鼠标中键单击".into(),
@@ -292,6 +297,9 @@ impl Action {
                     if matches!(step, Action::FocusInput { .. }) {
                         return Err(ActionError::FocusNotAllowedInComposite);
                     }
+                    if matches!(step, Action::VoiceModeCycle) {
+                        return Err(ActionError::VoiceModeCycleNotAllowedInComposite);
+                    }
                     step.validate()?;
                 }
                 Ok(())
@@ -323,6 +331,7 @@ impl Action {
             "system_volume_down" => Some(Action::SystemVolumeDown),
             "system_volume_mute" => Some(Action::SystemVolumeMute),
             "play_pause" => Some(Action::PlayPause),
+            "voice_mode_cycle" => Some(Action::VoiceModeCycle),
             "mouse_left_click" => Some(Action::MouseLeftClick),
             "mouse_right_click" => Some(Action::MouseRightClick),
             "mouse_middle_click" => Some(Action::MouseMiddleClick),

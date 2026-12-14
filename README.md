@@ -2,7 +2,7 @@
 
 把蓝牙电视遥控器变成电脑的快捷键面板。使用 **Rust + [GPUI Kit](https://github.com/longbridge/gpui-component)** 构建，功能参考 [MoteDeck](https://github.com/HZDavy/MoteDeck)。
 
-> **当前版本**：v0.4.0
+> **当前版本**：v0.4.1
 > **已支持平台**：Linux Mint / Ubuntu（X11 会话，如 Cinnamon）
 > **首发适配硬件**：Google Chromecast Voice Remote（USB VID:PID `18d1:9450` / `18d1:9451`）
 > **架构预留**：Windows、macOS 平台后端（`VoiceCapture`、`TrayIcon`、`AutoLaunch` 已在 Linux 落地）。
@@ -21,11 +21,12 @@
 - **单实例运行**：同一用户仅允许一个图形实例，重复启动自动唤起已最小化的主窗口。
 - **内核级独占捕获与注入**：通过 Linux `evdev`（`EVIOCGRAB`）直接读取遥控器，避免与桌面媒体键冲突；通过 `uinput` 注入虚拟键盘/鼠标事件。
 - **语音键触发（ATVV 桥接）**：Chromecast 语音键不走标准 HID 通道，SofaDeck 通过 ATVV GATT 私有通道自动握手并捕获按下/松开事件，可像普通按键一样绑定任意动作。
-- **语音采集（按住说话，v2）**：订阅 ATVV RX 通道（`ab5e0003`，优先 `AcquireNotify`），协商 ATVV v1.0（回退 v0.4）并连续解码 IMA ADPCM；经去轰鸣/辅音 EQ/低架厚度/响度均衡、STFT 谱降噪、双路径喷麦与过载抑制、去齿音与前视限幅后落盘为本地 16kHz 单声道 WAV；与按键绑定并行，默认关闭。
+- **多语音槽位与短按锁存（v0.4.1）**：可为「语音」或其他按键配置独立语音槽位（本地录音 / 语音识别 / 虚拟麦克风三种模式，后两者在 v0.4.2 接入前回退为 WAV）；支持短按（<550ms）锁存继续说话、再按一次结束，长按松手即停；`voice_mode_cycle` 动作可一键循环切换出口模式并落盘。
+- **语音采集与本地 DSP**：订阅 ATVV RX 通道（`ab5e0003`，优先 `AcquireNotify`），协商 ATVV v1.0（回退 v0.4）并连续解码 IMA ADPCM；经去轰鸣/辅音 EQ/低架厚度/响度均衡、STFT 谱降噪、双路径喷麦与过载抑制、去齿音与前视限幅后落盘为本地 16kHz 单声道 WAV；与按键绑定并行，默认关闭。
 - **系统托盘与开机自启（v2）**：基于纯 Rust `ksni`（StatusNotifierItem）实现托盘图标、关窗最小化与菜单退出；支持 XDG autostart 登录自启（`--minimized`）。
 - **蓝牙断连自动恢复**：基于 `inotify` 监听 `/dev/input`，遥控器休眠唤醒或重连后自动重新捕获。
 - **原子化 YAML 配置**：配置文件带版本号，采用临时文件 + `fsync` + `rename` 原子写入；未知动作类型自动降级为“禁用”（fail-closed），不会导致整个配置损坏。
-- **图形化设置界面**：设备状态、可视化遥控器按键映射、应用布局管理、通用设置（托盘/自启/录音）、关于页面，修改即时生效并落盘。
+- **图形化设置界面**：设备状态、可视化遥控器按键映射、应用布局管理、通用设置（托盘/自启/录音存储/语音槽位/配置备份恢复）、关于页面，修改即时生效并落盘。
 
 ## 快速开始
 

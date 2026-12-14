@@ -7107,7 +7107,7 @@ dependencies = [
 
 [[package]]
 name = "sofadec-app"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -7123,7 +7123,7 @@ dependencies = [
 
 [[package]]
 name = "sofadec-cli"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -7138,7 +7138,7 @@ dependencies = [
 
 [[package]]
 name = "sofadec-core"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "directories",
  "serde",
@@ -7149,7 +7149,7 @@ dependencies = [
 
 [[package]]
 name = "sofadec-engine"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "async-channel",
  "directories",
@@ -7162,7 +7162,7 @@ dependencies = [
 
 [[package]]
 name = "sofadec-platform"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "serde",
  "thiserror 2.0.21",
@@ -7170,7 +7170,7 @@ dependencies = [
 
 [[package]]
 name = "sofadec-platform-linux"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "async-channel",
  "bluer",
@@ -7191,7 +7191,7 @@ dependencies = [
 
 [[package]]
 name = "sofadec-tests"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "async-channel",
  "gpui-kit",

@@ -6,3 +6,4 @@ pub mod device;
 pub mod import_export;
 pub mod profiles;
 pub mod settings;
+pub mod voice_settings;

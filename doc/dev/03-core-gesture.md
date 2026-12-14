@@ -37,7 +37,23 @@ pub const MOUSE_REPEAT_INTERVAL: Duration = Duration::from_millis(50);
 
 - **按下（`hold_start`）**：修饰键按 `modifier_rank()` 升序排列（`Ctrl → Alt → Shift → Super`），最后按普通键，确保组合键被正确识别。
 - **释放（`hold_end`）**：严格按相反顺序（`Reverse(modifier_rank)`）释放。
-- **组合动作（`Composite`）**：顺序执行子步骤，步骤之间休眠 **5ms**，避免目标应用来不及处理连续事件。
+- **组合动作（`Composite`）**：顺序执行子步骤，步骤之间按前一步动作休眠：`launch_app` 之后 **1.2s**（`COMPOSITE_APP_DELAY`），其余步骤之间 **0.12s**（`COMPOSITE_STEP_DELAY`）。
+
+### 语音短按锁存状态机（`voice_gesture.rs`）
+
+独立于普通按键手势，语音槽位使用 `VoiceGestureLatch`（`DEFAULT_TAP_MAX = LONG_PRESS_DELAY = 550ms`）：
+
+| 当前状态 | 输入 | 结果 |
+| --- | --- | --- |
+| `Idle` | `on_press` | → `Holding`，返回 `Open`（立即开始采集，不等待 550ms） |
+| `Holding` | `on_press` / 无按下 `on_release` | `Ignore` |
+| `Holding` | `on_release` 且 `latch=true` 且按住 `< 550ms` | → `Latched`，返回 `Latch`（保持采集） |
+| `Holding` | `on_release` 且 `latch=false` 或按住 `≥ 550ms` | → `Idle`，返回 `Close` |
+| `Latched` | `on_press` | → `Idle`，返回 `Close`（第二次按下即结束，覆盖尾包排空窗口） |
+| `Latched` | `on_release` | `Ignore` |
+| 任意状态 | `reset()` | → `Idle`，返回此前是否处于活跃状态 |
+
+`engine/src/voice_session.rs::VoiceSessionCoordinator` 在其上实现单 owner 互斥、槽位热更新失效结束、终端事件复位与 `cycle_mode` 目标解析。
 
 ## 2. 动作模型与 Fail-Closed 解析（`action.rs`）
 
@@ -116,6 +132,7 @@ pub struct SecondaryBindings {
 ## 6. 测试指引
 
 - `test/tests/gesture.rs`：覆盖单击、延迟单击、双击、长按抑制单击、Hold 看门狗、鼠标移动重复等 12 个时序边界。
+- `test/tests/voice_gesture.rs`：覆盖语音短按锁存全边沿、550ms 排他边界、`latch=false`、旧配置迁移与幂等、模式循环持久化、`voice_mode_cycle` 校验与协调器互斥/热更新/复位。
 - `test/tests/config.rs`：覆盖默认映射契约、未知动作 fail-closed、组合键往返序列化、原子写入、布局覆盖合并。
 - `test/tests/executor.rs`：使用 Mock `InputInjector` 验证修饰键按下/释放顺序与组合动作步进。
 

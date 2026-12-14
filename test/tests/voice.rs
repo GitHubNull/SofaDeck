@@ -409,8 +409,10 @@ fn worker_disabled_drops_packets_then_set_enabled_takes_effect() {
     handle.set_enabled(false);
     tx.send(WorkerMsg::EndOfSpeech).unwrap();
     assert_eq!(
-        event_rx.recv_timeout(Duration::from_millis(150)),
-        Err(mpsc::RecvTimeoutError::Timeout)
+        recv_event(&event_rx, Duration::from_secs(1)),
+        VoiceCaptureEvent::Discarded {
+            reason: String::new(),
+        }
     );
     assert_eq!(wav_files(dir.path()).len(), 1);
 
@@ -447,9 +449,11 @@ fn worker_empty_session_is_silently_discarded() {
     );
     tx.send(WorkerMsg::EndOfSpeech).unwrap();
     assert_eq!(
-        event_rx.recv_timeout(Duration::from_millis(150)),
-        Err(mpsc::RecvTimeoutError::Timeout),
-        "short session must be silently discarded without Saved/Discarded"
+        recv_event(&event_rx, Duration::from_secs(1)),
+        VoiceCaptureEvent::Discarded {
+            reason: String::new(),
+        },
+        "short session emits silent terminal Discarded (no WAV, no error reason)"
     );
     assert!(wav_files(dir.path()).is_empty());
 

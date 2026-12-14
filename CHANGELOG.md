@@ -6,6 +6,17 @@
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-14
+
+### Added
+- **多语音槽位与短按锁存**：`settings.yaml` 新增 `voice_slots`（`BTreeMap<ButtonId, { enabled, mode: record|asr|vmic, latch }>`），可为「语音」及其他遥控器按键独立配置语音采集；短按（<550ms）锁存继续说话、再按一次结束，长按（≥550ms）松手即结束；旧版 `voice_capture.enabled: true` 自动幂等迁移为 `mic` 槽位（`latch: false`），显式禁用槽位不被覆盖。
+- **语音模式切换动作 `voice_mode_cycle`**：循环切换 `本地录音 → 语音识别 → 虚拟麦克风`，立即持久化并在右下角弹出通知；在途会话保持原路由收尾后再切换；禁止嵌套进 `composite`。
+- **语音多出口路由（`voice/routing.rs`）**：实时 PCM 有界通道非阻塞 fanout（背压/断开自动丢弃，不阻塞 ATVV 解码）+ 会话结束 ASR `Utterance` 投递或回退 WAV；设置页新增「语音槽位与采集」卡片与会话状态提示。
+
+### Fixed
+- **修复 v1.0 短按锁存只录到 0.0 秒即回待机**：Chromecast 固件在物理按键松开时即停止 HTT 推流（`AUDIO_STOP`）；新增 `atvv_mic.rs` 主机麦克风控制状态机，短按锁存后自动向遥控器回写 `MIC_OPEN (0x0c 0x00)` 切换为软件持续推流，再次短按、长按结束或超时收尾时回写 `MIC_CLOSE (0x0d, stream_id)`（保留完整 8 位流号），并每 20 秒发送 `0x0e` 保活防止长录音被固件截断。
+- 短按松开进入锁存时同步向 UI 推送 `VoiceSessionState::Latched`；任何已发出 `Started` 的会话（含短/空会话、中途禁用、ASR 投递）均以静默 `Discarded` 收尾，确保引擎锁存状态必定复位。
+
 ## [0.4.0] - 2026-12-14
 
 ### Added
@@ -64,7 +75,8 @@
 - 基于 X11 前台窗口的应用布局自动切换（稀疏覆盖三态语义），`evdev` 独占捕获 + `uinput` 注入（键码 ≤247 校验）与蓝牙断连自动重抓。
 - ATVV GATT 桥接捕获语音键按下/松开事件（仅按键事件），四页 GPUI 设置界面与 42 项自动化测试。
 
-[Unreleased]: https://github.com/GitHubNull/SofaDeck/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/GitHubNull/SofaDeck/compare/v0.4.1...HEAD
+[0.4.1]: https://github.com/GitHubNull/SofaDeck/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/GitHubNull/SofaDeck/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/GitHubNull/SofaDeck/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/GitHubNull/SofaDeck/compare/v0.2.0...v0.3.0

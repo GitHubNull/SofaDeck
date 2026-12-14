@@ -4,7 +4,7 @@ use gpui_kit::component::switch::Switch;
 use gpui_kit::*;
 
 use crate::app::DeckApp;
-use crate::pages::import_export;
+use crate::pages::{import_export, voice_settings};
 
 pub fn render(app: &DeckApp, cx: &mut Context<DeckApp>) -> impl IntoElement {
     let theme = cx.theme();
@@ -70,17 +70,7 @@ pub fn render(app: &DeckApp, cx: &mut Context<DeckApp>) -> impl IntoElement {
                 .flex()
                 .flex_col()
                 .gap_4()
-                .child(div().font_weight(FontWeight::SEMIBOLD).child("语音采集"))
-                .child(setting_row(
-                    "按住说话录音",
-                    "开启后按住语音键即录制 16kHz 单声道 WAV 到本地目录；与语音键绑定的按键动作并行，互不影响。",
-                    "switch-voice-capture",
-                    app.settings.voice_capture.enabled,
-                    cx.listener(|this, checked: &bool, _, cx| {
-                        this.set_voice_capture_enabled(*checked, cx);
-                    }),
-                    cx,
-                ))
+                .child(div().font_weight(FontWeight::SEMIBOLD).child("录音存储"))
                 .child(
                     div()
                         .flex()
@@ -123,6 +113,7 @@ pub fn render(app: &DeckApp, cx: &mut Context<DeckApp>) -> impl IntoElement {
                         )),
                 ),
         )
+        .child(voice_settings::render_card(app, cx))
         .child(import_export::render_card(app, cx))
 }
 

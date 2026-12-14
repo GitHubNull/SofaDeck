@@ -1,5 +1,5 @@
 use gpui_kit::component::select::{SearchableVec, SelectEvent, SelectState};
-use gpui_kit::component::{ActiveTheme, IndexPath};
+use gpui_kit::component::{ActiveTheme, IndexPath, WindowExt};
 use gpui_kit::*;
 use sofadec_core::{
     AppProfile, AppProfilesDoc, ButtonId, ConfigStore, KeyBindingsDoc, Router, SettingsDoc,
@@ -51,9 +51,11 @@ pub struct DeckApp {
     pub last_external_window: Option<WindowIdentity>,
     pub last_action: Option<String>,
     pub recording_active: bool,
+    pub voice_session_state: sofadec_engine::VoiceSessionState,
     pub last_recording: Option<LastRecording>,
     pub errors: Vec<String>,
     pub import_export_status: Option<String>,
+    pub(crate) pending_voice_mode_toast: Option<String>,
     pub tab: usize,
     pub scope: EditingScope,
     pub selected_button: ButtonId,
@@ -169,9 +171,11 @@ impl DeckApp {
             last_external_window: None,
             last_action: None,
             recording_active: false,
+            voice_session_state: sofadec_engine::VoiceSessionState::Idle,
             last_recording: None,
             errors: Vec::new(),
             import_export_status: None,
+            pending_voice_mode_toast: None,
             tab: 0,
             scope: EditingScope::Global,
             selected_button: ButtonId::Ok,
@@ -401,6 +405,15 @@ pub fn scope_items(profiles: &[AppProfile]) -> Vec<String> {
 
 impl Render for DeckApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(msg) = self.pending_voice_mode_toast.take() {
+            window.push_notification(
+                gpui_kit::component::notification::Notification::new()
+                    .message(msg)
+                    .with_type(gpui_kit::component::notification::NotificationType::Info)
+                    .placement(gpui_kit::Anchor::BottomRight),
+                cx,
+            );
+        }
         let theme = cx.theme().clone();
         let content = self.render_page(window, cx);
         let theme_colors = theme.colors;
