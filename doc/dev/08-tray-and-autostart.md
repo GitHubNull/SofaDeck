@@ -21,7 +21,10 @@
 
 ### 图标
 
-`icon_pixmap()` 使用 `const fn` 在编译期生成 22×22 与 32×32 两档预乘 ARGB32（网络字节序大端）像素数据，不引入图片解码依赖。
+- 托盘图标与窗口 / 启动器图标同源：`load_tray_icons()` 在启动时内嵌解码 `doc/assets/icon.png`（`image` crate），不再使用程序化生成的圆点。
+- 解码后先转为 `Rgba32FImage` 并**在浮点域预乘 alpha**，再用 Lanczos3 缩放到 **22×22** 与 **32×32** 两档，避免透明黑边像素在缩放时渗入抗锯齿边缘形成黑晕。
+- 输出格式严格遵循 SNI 约定的预乘 ARGB32 网络字节序 `[A, R, G, B]`，且各颜色通道钳制到 `<= A`。
+- `SofadecTray` 在启动时缓存这两档 `Icon`，`icon_pixmap()` 直接克隆返回；像素格式与品牌紫色中心像素由 `test/tests/packaging.rs::tray_icons_share_brand_icon_and_premultiplied_argb_format` 回归守护。
 
 ## 2. 开机自启（`platform-linux/src/autostart.rs`）
 

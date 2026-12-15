@@ -13,16 +13,18 @@
 ### 开启步骤
 
 1. 打开 **「设置 → 语音槽位与采集」**，打开底部的 **「虚拟麦克风」** 开关。
-2. 开启后，SofaDeck 会通过 `pactl load-module module-pipe-source` 创建一个名为 **`sofadec_mic`** 的系统录音源（16kHz / s16le / 单声道），状态行显示「运行中：系统音源『sofadec_mic』」。
+2. 开启后，SofaDeck 会通过 `pactl load-module module-pipe-source` 创建一个名为 **`sofadec_mic`**（显示名 **`SofaDeck Microphone`**）的系统录音源（16kHz / s16le / 单声道），状态行显示「运行中：系统音源『sofadec_mic』」。创建时会自动取消静音并设为 100% 音量，且音量/静音状态与其他 PipeWire 音源互相独立。
 3. 把需要使用遥控器的语音槽位出口模式切到 **「虚拟麦克风」**。
-4. 在会议软件 / 浏览器的麦克风设置中选择 **`sofadec_mic`**（显示名通常为 `SofaDeck Mic` 或 `sofadec_mic`）。
-5. 按语音键说话（短按锁存或长按均可），音频经 DSP 链处理后实时写入虚拟声卡，**不会落盘 WAV**；松开或再次短按结束会话。
+4. 在会议软件 / 浏览器或系统「声音设置 → 输入」的麦克风列表中选择 **`SofaDeck Microphone`**（节点名 `sofadec_mic`）。
+5. 按语音键说话（短按锁存或长按均可），音频实时写入虚拟声卡，**不会落盘 WAV**；松开或再次短按结束会话。
 
 > **与录音模式的区别**：虚拟麦克风模式在线时跳过落盘 DSP 后处理，直接把实时 PCM 重采样到 16kHz 推入 FIFO，保证会议低延迟；若虚拟声卡未开启或加载失败，会自动回退为保存本地 WAV。
 
 ### 实现原理与排障
 
 - 运行目录下的私有 FIFO（`$XDG_RUNTIME_DIR/sofadec/mic.fifo`）由 PipeWire/PulseAudio 读取，SofaDeck 退出或关闭开关时会自动 `pactl unload-module` 并删除 FIFO。
+- 模块加载时通过 `source_properties` 指定唯一的 `media.name=sofadec_mic`（避免 WirePlumber 套用所有 `pipe` 源共享的默认静音/音量）、`device.description="SofaDeck Microphone"`、`device.class=microphone`（让 Cinnamon 声音设置正确显示麦克风卡片），以及 `node.driver=false priority.driver=0`（防止 16kHz FIFO 在系统电平表 attach 时抢占 48kHz 桌面音频图时钟造成界面卡死）。
+- 所有 `pactl` 调用均带 **3 秒超时**强杀兜底；若声音服务器无响应，会在状态行报错而不会卡住 SofaDeck。
 - 若状态行显示红色「启动失败」，请确认系统正在运行 PipeWire 或 PulseAudio（`pactl info` 能正常输出），且未手动占用同名 FIFO。
 
 ## 2. 本地离线语音识别（SenseVoice）
@@ -98,6 +100,7 @@ cargo run -p sofadec-cli -- asr-test sample.wav --correction "复制没有问题
 | 选择了「语音识别」却保存了 WAV | 模型未下载或校验未通过，或当前构建使用了 `--no-default-features`（关闭了默认 `asr` feature）。请先下载模型。 |
 | 识别完成但没有文字上屏 | 检查「识别后自动上屏」是否开启、当前是否处于 X11 会话、前台窗口是否可编辑；关闭上屏时可在右下角通知与「最近识别」中查看文字。 |
 | 固定词语总是识别成同音错字 | 在「识别纠正规则」中添加 `误识别短语 => 正确短语`（按整段拼音匹配，不会影响该词的其他正常用法）。 |
-| 会议软件里找不到 `sofadec_mic` | 确认「虚拟麦克风」开关已打开且状态为「运行中」；部分应用在启动时缓存设备列表，切换音源后重启该应用即可。 |
+| 会议软件里找不到 `SofaDeck Microphone` | 确认「虚拟麦克风」开关已打开且状态为「运行中」；部分应用在启动时缓存设备列表，切换音源后重启该应用即可。 |
+| Mint 声音设置里显示 `sofadec_mic` 且静音、音量空白或界面卡死 | 旧版本未设置独立 `media.name` 与 `node.driver=false` 所致，请升级到包含该修复的构建；重新拨动「虚拟麦克风」开关后选择 **`SofaDeck Microphone`**。 |
 
 上一篇：[07 配置导入导出与备份](07-config-import-export.md) · 下一篇：[09 遥控器电量与检查更新](09-battery-and-updates.md) · 返回：[README](../../README.md)

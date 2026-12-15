@@ -7382,7 +7382,7 @@ dependencies = [
 
 [[package]]
 name = "sofadec-app"
-version = "0.4.4"
+version = "0.4.5"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -7399,7 +7399,7 @@ dependencies = [
 
 [[package]]
 name = "sofadec-cli"
-version = "0.4.4"
+version = "0.4.5"
 dependencies = [
  "anyhow",
  "clap",
@@ -7415,7 +7415,7 @@ dependencies = [
 
 [[package]]
 name = "sofadec-core"
-version = "0.4.4"
+version = "0.4.5"
 dependencies = [
  "directories",
  "serde",
@@ -7426,7 +7426,7 @@ dependencies = [
 
 [[package]]
 name = "sofadec-engine"
-version = "0.4.4"
+version = "0.4.5"
 dependencies = [
  "async-channel",
  "directories",
@@ -7439,7 +7439,7 @@ dependencies = [
 
 [[package]]
 name = "sofadec-platform"
-version = "0.4.4"
+version = "0.4.5"
 dependencies = [
  "serde",
  "thiserror 2.0.21",
@@ -7447,7 +7447,7 @@ dependencies = [
 
 [[package]]
 name = "sofadec-platform-linux"
-version = "0.4.4"
+version = "0.4.5"
 dependencies = [
  "async-channel",
  "bluer",
@@ -7455,6 +7455,7 @@ dependencies = [
  "evdev",
  "futures-util",
  "hound",
+ "image",
  "inotify",
  "ksni",
  "libc",
@@ -7473,7 +7474,7 @@ dependencies = [
 
 [[package]]
 name = "sofadec-tests"
-version = "0.4.4"
+version = "0.4.5"
 dependencies = [
  "async-channel",
  "bluer",

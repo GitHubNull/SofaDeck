@@ -44,12 +44,9 @@ pub fn render(app: &DeckApp, cx: &mut Context<DeckApp>) -> impl IntoElement {
         for device in &app.devices {
             let vid_pid = format!("{:04x}:{:04x}", device.vendor_id, device.product_id);
             list = list.child(
-                div()
+                crate::ui::section_card(theme)
                     .p_3()
-                    .rounded_lg()
-                    .border_1()
-                    .border_color(theme.border)
-                    .bg(theme.secondary)
+                    .debug_selector(|| "device-connected-card".into())
                     .flex()
                     .items_center()
                     .justify_between()
@@ -136,12 +133,9 @@ pub fn render(app: &DeckApp, cx: &mut Context<DeckApp>) -> impl IntoElement {
         )
         .child(devices_view)
         .child(
-            div()
+            crate::ui::section_card(theme)
                 .p_4()
-                .rounded_lg()
-                .border_1()
-                .border_color(theme.border)
-                .bg(theme.secondary.opacity(0.5))
+                .debug_selector(|| "device-section-status".into())
                 .flex()
                 .flex_col()
                 .gap_2()

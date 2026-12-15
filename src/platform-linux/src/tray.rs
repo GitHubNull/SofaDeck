@@ -1,76 +1,61 @@
 use std::sync::{Mutex, PoisonError};
 
+use image::imageops::FilterType;
 use ksni::blocking::TrayMethods;
 use ksni::menu::{MenuItem, StandardItem};
 use ksni::{Icon, OfflineReason, ToolTip, Tray};
 use sofadec_platform::{PlatformError, TrayCommand, TrayIcon};
 
 const DEFAULT_TOOLTIP: &str = "SofaDeck";
-const SMALL_ICON_SIZE: usize = 22;
-const LARGE_ICON_SIZE: usize = 32;
+const SMALL_ICON_SIZE: u32 = 22;
+const LARGE_ICON_SIZE: u32 = 32;
+const APP_ICON_PNG: &[u8] = include_bytes!("../../../doc/assets/icon.png");
 
-const SMALL_ICON_DATA: [u8; SMALL_ICON_SIZE * SMALL_ICON_SIZE * 4] =
-    build_icon_data::<{ SMALL_ICON_SIZE * SMALL_ICON_SIZE * 4 }>(SMALL_ICON_SIZE);
-const LARGE_ICON_DATA: [u8; LARGE_ICON_SIZE * LARGE_ICON_SIZE * 4] =
-    build_icon_data::<{ LARGE_ICON_SIZE * LARGE_ICON_SIZE * 4 }>(LARGE_ICON_SIZE);
-
-/// Builds a circular cyan-blue tray logo with a central key dot at compile time.
-///
-/// Each pixel is emitted as premultiplied ARGB32 in network byte order
-/// (`[A, R, G, B]`), with fully transparent pixels outside the circle.
-const fn build_icon_data<const LEN: usize>(size: usize) -> [u8; LEN] {
-    assert!(LEN == size * size * 4);
-    let mut data = [0u8; LEN];
-    let center = size as f32 / 2.0;
-    let outer_radius = center - 0.5;
-    let ring_radius = center * 0.68;
-    let dot_radius = center * 0.36;
-
-    let outer_sq = outer_radius * outer_radius;
-    let outer_fade_sq = (outer_radius - 1.0) * (outer_radius - 1.0);
-    let ring_sq = ring_radius * ring_radius;
-    let dot_sq = dot_radius * dot_radius;
-
-    let mut y = 0;
-    while y < size {
-        let dy = (y as f32 + 0.5) - center;
-        let mut x = 0;
-        while x < size {
-            let dx = (x as f32 + 0.5) - center;
-            let dist_sq = dx * dx + dy * dy;
-            if dist_sq <= outer_sq {
-                let (r, g, b) = if dist_sq <= dot_sq {
-                    (236, 254, 255) // bright central key dot
-                } else if dist_sq <= ring_sq {
-                    (8, 145, 178) // deep cyan-blue inner disc
-                } else {
-                    (34, 211, 238) // bright cyan outer ring
-                };
-                let alpha = if dist_sq > outer_fade_sq {
-                    let coverage = (outer_sq - dist_sq) / (outer_sq - outer_fade_sq);
-                    (coverage * 255.0 + 0.5) as u8
-                } else {
-                    255
-                };
-                let offset = (y * size + x) * 4;
-                data[offset] = alpha;
-                data[offset + 1] = premultiply(r, alpha);
-                data[offset + 2] = premultiply(g, alpha);
-                data[offset + 3] = premultiply(b, alpha);
-            }
-            x += 1;
-        }
-        y += 1;
+fn build_tray_pixmap(src: &image::Rgba32FImage, size: u32) -> Result<Icon, image::ImageError> {
+    let resized = image::imageops::resize(src, size, size, FilterType::Lanczos3);
+    let mut data = Vec::with_capacity((size * size * 4) as usize);
+    for px in resized.pixels() {
+        let a = px.0[3].clamp(0.0, 1.0);
+        let to_u8 = |v: f32| (v.clamp(0.0, a) * 255.0).round() as u8;
+        // ksni expects premultiplied ARGB32 in network byte order ([A, R, G, B]).
+        data.extend_from_slice(&[
+            (a * 255.0).round() as u8,
+            to_u8(px.0[0]),
+            to_u8(px.0[1]),
+            to_u8(px.0[2]),
+        ]);
     }
-    data
+    Ok(Icon {
+        width: size as i32,
+        height: size as i32,
+        data,
+    })
 }
 
-const fn premultiply(channel: u8, alpha: u8) -> u8 {
-    ((channel as u32 * alpha as u32 + 127) / 255) as u8
+fn load_tray_icons() -> Result<Vec<Icon>, image::ImageError> {
+    let rgba =
+        image::load_from_memory_with_format(APP_ICON_PNG, image::ImageFormat::Png)?.into_rgba32f();
+    // Premultiply in float before resampling so transparent black pixels do not
+    // bleed dark fringes into the anti-aliased icon edges.
+    let premul = image::Rgba32FImage::from_fn(rgba.width(), rgba.height(), |x, y| {
+        let p = rgba.get_pixel(x, y).0;
+        let a = p[3];
+        image::Rgba([p[0] * a, p[1] * a, p[2] * a, a])
+    });
+    Ok(vec![
+        build_tray_pixmap(&premul, SMALL_ICON_SIZE)?,
+        build_tray_pixmap(&premul, LARGE_ICON_SIZE)?,
+    ])
+}
+
+#[doc(hidden)]
+pub fn debug_tray_icons() -> Result<Vec<Icon>, String> {
+    load_tray_icons().map_err(|e| e.to_string())
 }
 
 struct SofadecTray {
     tooltip: String,
+    icons: Vec<Icon>,
     on_command: Box<dyn Fn(TrayCommand) + Send + 'static>,
 }
 
@@ -94,18 +79,7 @@ impl Tray for SofadecTray {
     }
 
     fn icon_pixmap(&self) -> Vec<Icon> {
-        vec![
-            Icon {
-                width: SMALL_ICON_SIZE as i32,
-                height: SMALL_ICON_SIZE as i32,
-                data: SMALL_ICON_DATA.to_vec(),
-            },
-            Icon {
-                width: LARGE_ICON_SIZE as i32,
-                height: LARGE_ICON_SIZE as i32,
-                data: LARGE_ICON_DATA.to_vec(),
-            },
-        ]
+        self.icons.clone()
     }
 
     fn tool_tip(&self) -> ToolTip {
@@ -188,8 +162,10 @@ impl Drop for KsniTrayHandle {
 pub fn spawn_tray_icon(
     on_command: impl Fn(TrayCommand) + Send + 'static,
 ) -> Result<Box<dyn TrayIcon>, PlatformError> {
+    let icons = load_tray_icons().map_err(|e| PlatformError::DisplayUnavailable(e.to_string()))?;
     let tray = SofadecTray {
         tooltip: DEFAULT_TOOLTIP.to_owned(),
+        icons,
         on_command: Box::new(on_command),
     };
     let handle = tray

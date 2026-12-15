@@ -24,12 +24,8 @@ pub fn render_card(app: &DeckApp, cx: &mut Context<DeckApp>) -> impl IntoElement
     let theme = cx.theme();
     let status = app.import_export_status.clone();
 
-    div()
-        .p_5()
-        .rounded_lg()
-        .border_1()
-        .border_color(theme.border)
-        .bg(theme.secondary)
+    crate::ui::section_card(theme)
+        .debug_selector(|| "settings-section-backup".into())
         .flex()
         .flex_col()
         .gap_4()

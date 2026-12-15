@@ -10,7 +10,8 @@ use sofadec_core::{ButtonId, ConfigStore, SettingsDoc, VoiceMode, VoiceSlotSetti
 use sofadec_engine::Engine;
 use sofadec_platform::{InputInjector, KeyState, MouseButton, OutKey, PlatformError};
 use sofadec_platform_linux::vmic::{
-    PactlRunner, VirtualMic, pipe_source_args, sanitize_source_name, unload_module_args,
+    PactlRunner, VirtualMic, pipe_source_args, run_command_with_timeout, sanitize_source_name,
+    set_source_mute_args, set_source_volume_args, unload_module_args,
 };
 use sofadec_platform_linux::voice::adpcm::ImaAdpcmDecoder;
 use sofadec_platform_linux::voice::resample::{LinearResampler, resample_to_16k};
@@ -30,6 +31,22 @@ impl PactlRunner for MockPactl {
             return Err(PlatformError::Other("mock pactl failure".into()));
         }
         Ok(536_870_915)
+    }
+
+    fn set_source_mute(&mut self, source_name: &str, muted: bool) -> Result<(), PlatformError> {
+        self.calls
+            .lock()
+            .unwrap()
+            .push(set_source_mute_args(source_name, muted));
+        Ok(())
+    }
+
+    fn set_source_volume(&mut self, source_name: &str, percent: u8) -> Result<(), PlatformError> {
+        self.calls
+            .lock()
+            .unwrap()
+            .push(set_source_volume_args(source_name, percent));
+        Ok(())
     }
 
     fn unload_module(&mut self, module_id: u32) -> Result<(), PlatformError> {
@@ -60,12 +77,30 @@ fn sanitize_source_name_and_pactl_args() {
             "format=s16le",
             "channels=1",
             "rate=16000",
+            "source_properties=\"device.description=\\\"SofaDeck Microphone\\\" device.class=microphone media.name=test_mic node.driver=false priority.driver=0\"",
         ]
+    );
+    assert_eq!(
+        set_source_mute_args("test_mic", false),
+        vec!["set-source-mute", "test_mic", "0"]
+    );
+    assert_eq!(
+        set_source_volume_args("test_mic", 100),
+        vec!["set-source-volume", "test_mic", "100%"]
     );
     assert_eq!(
         unload_module_args(536_870_915),
         vec!["unload-module", "536870915"]
     );
+}
+
+#[test]
+fn pactl_timeout_kills_stuck_child_instead_of_blocking_engine() {
+    let start = Instant::now();
+    let err = run_command_with_timeout("sleep", &["5".to_string()], Duration::from_millis(80))
+        .expect_err("stuck pactl must time out");
+    assert!(err.to_string().contains("超时"), "got {err}");
+    assert!(start.elapsed() < Duration::from_secs(1));
 }
 
 #[test]
@@ -164,9 +199,11 @@ fn virtual_mic_fifo_loopback_resamples_and_cleans_up_on_drop() {
     assert!(!fifo.exists(), "drop must remove FIFO");
 
     let recorded = calls.lock().unwrap();
-    assert_eq!(recorded.len(), 2);
+    assert_eq!(recorded.len(), 4);
     assert_eq!(recorded[0][0], "load-module");
-    assert_eq!(recorded[1], vec!["unload-module", "536870915"]);
+    assert_eq!(recorded[1], set_source_mute_args("loopback_mic", false));
+    assert_eq!(recorded[2], set_source_volume_args("loopback_mic", 100));
+    assert_eq!(recorded[3], vec!["unload-module", "536870915"]);
 }
 
 #[test]

@@ -12,21 +12,22 @@ pub mod plosive;
 pub mod reassemble;
 pub mod resample;
 pub mod routing;
+mod session;
 pub mod wav;
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 use sofadec_core::{ButtonId, VoiceCaptureSettings, VoiceMode};
 use sofadec_platform::{VoiceCapture, VoiceCaptureEvent};
 
-use adpcm::{DEFAULT_FRAME_LEN, ImaAdpcmDecoder, SAMPLES_PER_DEFAULT_FRAME, parse_frame};
-use dsp::postprocess;
+use adpcm::{DEFAULT_FRAME_LEN, ImaAdpcmDecoder, parse_frame};
 use reassemble::FrameReassembler;
 pub use routing::{FinishedRoute, PcmChunk, Utterance, VoiceRouting};
+use session::{ActiveSession, discard_session, finish_session};
 
 /// Maximum idle gap between audio packets before an active session is finalized.
 pub const INACTIVITY_TIMEOUT: Duration = Duration::from_millis(600);
@@ -58,6 +59,7 @@ pub enum AudioEvent {
 pub enum WorkerMsg {
     Audio(AudioEvent),
     BeginSession { button: ButtonId, mode: VoiceMode },
+    SetLatched(bool),
     EndOfSpeech,
     UpdateConfig(VoiceCaptureSettings),
     UpdateRouting(VoiceRouting),
@@ -141,14 +143,6 @@ pub fn spawn_capture_worker(
         enabled,
         join: Mutex::new(join),
     }
-}
-
-struct ActiveSession {
-    started_at: Instant,
-    last_packet_at: Instant,
-    button: Option<ButtonId>,
-    mode: VoiceMode,
-    samples: Vec<i16>,
 }
 
 #[derive(Debug)]
@@ -247,23 +241,20 @@ fn run_worker<F: Fn(VoiceCaptureEvent)>(
     let mut routing = VoiceRouting::default();
     let mut pending_routing: Option<VoiceRouting> = None;
     let mut pending_slot: Option<(ButtonId, VoiceMode)> = None;
+    let mut latched = false;
 
     loop {
         if session.is_some() && !enabled.load(Ordering::Acquire) {
             discard_session(&mut session, &mut decoder, &emit);
             end_of_speech_at = None;
+            pending_slot = None;
+            latched = false;
         }
 
         let timeout = match &session {
-            Some(active) => {
-                let now = Instant::now();
-                let mut deadline = (active.last_packet_at + INACTIVITY_TIMEOUT)
-                    .min(active.started_at + max_duration);
-                if let Some(released_at) = end_of_speech_at {
-                    deadline = deadline.min(released_at + TAIL_DRAIN_WINDOW);
-                }
-                deadline.saturating_duration_since(now)
-            }
+            Some(active) => active
+                .deadline(max_duration, end_of_speech_at)
+                .saturating_duration_since(Instant::now()),
             None => IDLE_POLL_INTERVAL,
         };
 
@@ -300,6 +291,8 @@ fn run_worker<F: Fn(VoiceCaptureEvent)>(
                 if !enabled.load(Ordering::Acquire) {
                     discard_session(&mut session, &mut decoder, &emit);
                     end_of_speech_at = None;
+                    pending_slot = None;
+                    latched = false;
                     continue;
                 }
                 let now = Instant::now();
@@ -311,23 +304,20 @@ fn run_worker<F: Fn(VoiceCaptureEvent)>(
                 let (button, mode) = pending_slot
                     .map(|(btn, mode)| (Some(btn), mode))
                     .unwrap_or((None, VoiceMode::Record));
-                let active = session.get_or_insert_with(|| ActiveSession {
-                    started_at: now,
-                    last_packet_at: now,
-                    button,
-                    mode,
-                    samples: Vec::new(),
-                });
-                active.last_packet_at = now;
+                let active =
+                    session.get_or_insert_with(|| ActiveSession::new(button, mode, latched, now));
+                active.touch(now);
                 let mut chunk = Vec::new();
                 decoder.decode_packet(&data, &mut chunk);
                 if routing.has_vmic() {
                     let sr = wav::sample_rate_from_codecs(decoder.codecs);
                     routing.fanout_chunk(&chunk, sr);
                 }
-                active.samples.extend_from_slice(&chunk);
-                if active.started_at.elapsed() >= max_duration {
+                active.push_samples(&chunk);
+                if active.started_at().elapsed() >= max_duration {
                     end_of_speech_at = None;
+                    pending_slot = None;
+                    latched = false;
                     let still_enabled = enabled.load(Ordering::Acquire);
                     finish_session(
                         &mut session,
@@ -341,16 +331,27 @@ fn run_worker<F: Fn(VoiceCaptureEvent)>(
                 }
             }
             Ok(WorkerMsg::BeginSession { button, mode }) => {
+                latched = false;
                 pending_slot = Some((button, mode));
-                if let Some(active) = session.as_mut()
-                    && active.button.is_none()
-                {
-                    active.button = Some(button);
-                    active.mode = mode;
+                if let Some(active) = session.as_mut() {
+                    if active.button().is_none() {
+                        active.set_button(button);
+                    }
+                    active.set_mode(mode);
+                    active.set_latched(false, Instant::now());
+                }
+            }
+            Ok(WorkerMsg::SetLatched(next)) => {
+                latched = next;
+                if let Some(active) = session.as_mut() {
+                    active.set_latched(next, Instant::now());
                 }
             }
             Ok(WorkerMsg::EndOfSpeech) => {
-                if session.is_some() {
+                latched = false;
+                pending_slot = None;
+                if let Some(active) = session.as_mut() {
+                    active.set_latched(false, Instant::now());
                     end_of_speech_at.get_or_insert_with(Instant::now);
                 } else {
                     decoder.reset_stream();
@@ -383,13 +384,11 @@ fn run_worker<F: Fn(VoiceCaptureEvent)>(
                 break;
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {
-                let drained = end_of_speech_at.is_some_and(|at| at.elapsed() >= TAIL_DRAIN_WINDOW);
                 if let Some(active) = &session {
-                    if drained
-                        || active.last_packet_at.elapsed() >= INACTIVITY_TIMEOUT
-                        || active.started_at.elapsed() >= max_duration
-                    {
+                    if active.is_expired(max_duration, end_of_speech_at) {
                         end_of_speech_at = None;
+                        pending_slot = None;
+                        latched = false;
                         let still_enabled = enabled.load(Ordering::Acquire);
                         finish_session(
                             &mut session,
@@ -407,93 +406,6 @@ fn run_worker<F: Fn(VoiceCaptureEvent)>(
                     end_of_speech_at = None;
                 }
             }
-        }
-    }
-}
-
-fn discard_session<F: Fn(VoiceCaptureEvent)>(
-    session: &mut Option<ActiveSession>,
-    decoder: &mut VoiceDecoder,
-    emit: &F,
-) {
-    if session.take().is_some() {
-        tracing::debug!("discarding in-progress voice session because capture is disabled");
-        emit(VoiceCaptureEvent::Discarded {
-            reason: String::new(),
-        });
-    }
-    decoder.reset_stream();
-}
-
-fn finish_session<F: Fn(VoiceCaptureEvent)>(
-    session: &mut Option<ActiveSession>,
-    decoder: &mut VoiceDecoder,
-    output_dir: &Path,
-    capture_enabled: bool,
-    routing: &VoiceRouting,
-    emit: &F,
-) {
-    let Some(active) = session.take() else {
-        decoder.reset_stream();
-        return;
-    };
-    let mut active = active;
-    let sample_rate = wav::sample_rate_from_codecs(decoder.codecs);
-    let mut tail = Vec::new();
-    decoder.flush_tail(&mut tail);
-    if routing.has_vmic() {
-        routing.fanout_chunk(&tail, sample_rate);
-    }
-    active.samples.extend_from_slice(&tail);
-    if !capture_enabled {
-        tracing::debug!("discarding voice session because capture is disabled");
-        emit(VoiceCaptureEvent::Discarded {
-            reason: String::new(),
-        });
-        return;
-    }
-    if active.samples.len() < SAMPLES_PER_DEFAULT_FRAME {
-        tracing::debug!(
-            samples = active.samples.len(),
-            "discarding short/empty session"
-        );
-        emit(VoiceCaptureEvent::Discarded {
-            reason: String::new(),
-        });
-        return;
-    }
-
-    let now = SystemTime::now();
-    // Opt-in raw dump (SOFADEC_DEBUG_RAW=1) pairs the pre-DSP PCM with the
-    // processed WAV under raw/<same-stem>.wav for offline algorithm tuning.
-    if std::env::var_os("SOFADEC_DEBUG_RAW").is_some() {
-        let raw_dir = output_dir.join("raw");
-        if let Err(err) = wav::write_wav_at(&raw_dir, sample_rate, &active.samples, now) {
-            tracing::warn!(?err, "failed to persist raw debug WAV");
-        }
-    }
-    // SenseVoice has its own acoustic frontend; only master audio bound for WAV.
-    let direct = (active.mode == VoiceMode::Vmic && routing.has_vmic())
-        || (active.mode == VoiceMode::Asr && routing.has_asr());
-    if !direct {
-        postprocess(&mut active.samples, sample_rate);
-    }
-    if routing.route_finished(active.button, active.mode, &active.samples, sample_rate)
-        != FinishedRoute::WavFallback
-    {
-        emit(VoiceCaptureEvent::Discarded {
-            reason: String::new(),
-        });
-        return;
-    }
-    let duration_ms = (active.samples.len() as u64).saturating_mul(1_000) / u64::from(sample_rate);
-    match wav::write_wav_at(output_dir, sample_rate, &active.samples, now) {
-        Ok(path) => emit(VoiceCaptureEvent::Saved { path, duration_ms }),
-        Err(err) => {
-            tracing::warn!(?err, "failed to persist ATVV voice recording");
-            emit(VoiceCaptureEvent::Discarded {
-                reason: format!("failed to write WAV: {err}"),
-            });
         }
     }
 }

@@ -162,10 +162,10 @@ fn mic_controller_reopens_after_htt_stop_and_sends_keepalive() {
     assert_eq!(ctl.on_control(&[0x04, 0x03, 0x02, 0x05], t0), None);
     assert_eq!(ctl.on_command(VoiceDeviceCommand::OpenMic, t0), None);
 
-    assert_eq!(ctl.on_control(&[0x00, 0x02], t0), None);
     assert_eq!(
-        ctl.on_command(VoiceDeviceCommand::OpenMic, t0),
-        Some(vec![0x0c, 0x00])
+        ctl.on_control(&[0x00, 0x02], t0),
+        Some(vec![0x0c, 0x00]),
+        "active latched stream reopens immediately on stop"
     );
     assert_eq!(ctl.on_command(VoiceDeviceCommand::OpenMic, t0), None);
 
@@ -220,10 +220,45 @@ fn mic_controller_cancels_inflight_open_and_reopens_dropped_latch() {
         Some(vec![0x0c, 0x00])
     );
     assert_eq!(ctl.on_control(&[0x04, 0x00, 0x02, 0x00], t0), None);
-    assert_eq!(ctl.on_control(&[0x00, 0x02], t0), None);
+    assert_eq!(ctl.on_control(&[0x00, 0x02], t0), Some(vec![0x0c, 0x00]));
     assert_eq!(
         ctl.on_command(VoiceDeviceCommand::OpenMic, t0),
+        None,
+        "latched session already reopened when the device dropped the software stream"
+    );
+}
+
+#[test]
+fn mic_controller_reopens_immediately_when_latched_stream_stops() {
+    let t0 = Instant::now();
+    let mut ctl = AtvvMicController::default();
+    ctl.set_caps(chromecast_caps());
+
+    assert_eq!(
+        ctl.on_command(VoiceDeviceCommand::OpenMic, t0),
+        Some(vec![0x0c, 0x00])
+    );
+    assert_eq!(ctl.on_control(&[0x04, 0x00, 0x02, 0x00], t0), None);
+
+    assert_eq!(
+        ctl.on_control(&[0x00, 0x01], t0 + Duration::from_secs(1)),
         Some(vec![0x0c, 0x00]),
-        "latched session reopens if the device drops the software stream"
+        "device timeout (reason 1) while latched must immediately re-send MIC_OPEN"
+    );
+    assert_eq!(ctl.on_control(&[0x04, 0x00, 0x02, 0x00], t0), None);
+    assert_eq!(
+        ctl.on_control(&[0x00, 0x00], t0 + Duration::from_secs(2)),
+        Some(vec![0x0c, 0x00]),
+        "unexpected stop while still latched must immediately re-send MIC_OPEN"
+    );
+
+    assert_eq!(
+        ctl.on_command(VoiceDeviceCommand::CloseMic, t0 + Duration::from_secs(3)),
+        Some(vec![0x0d, 0x00])
+    );
+    assert_eq!(
+        ctl.on_control(&[0x00, 0x01], t0 + Duration::from_secs(4)),
+        None,
+        "after CloseMic a device stop must not reopen the microphone"
     );
 }

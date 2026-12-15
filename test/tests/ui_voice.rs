@@ -1,3 +1,4 @@
+use gpui_kit::component::ActiveTheme;
 use gpui_kit::{AppContext as _, Modifiers, TestAppContext, px, size};
 use sofadec_app::app::DeckApp;
 use sofadec_app::pages::asr_corrections::{format_corrections, parse_corrections};
@@ -52,6 +53,76 @@ fn open_settings_at(
         app.scroll.set_offset(gpui_kit::point(px(0.), px(-offset)));
     });
     draw(cx);
+}
+
+fn assert_option_button_green(
+    cx: &mut gpui_kit::VisualTestContext,
+    selector: &'static str,
+    selected: bool,
+) {
+    draw(cx);
+    let bounds = cx
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("missing option selector: {selector}"));
+    let scale = cx.update(|window, _| window.scale_factor());
+    let scaled = bounds.scale(scale);
+    let bg = cx
+        .update(|window, _| window.painted_quads())
+        .into_iter()
+        .filter(|q| {
+            let b = q.bounds;
+            (b.origin.x.as_f32() - scaled.origin.x.as_f32()).abs() < 1.5
+                && (b.origin.y.as_f32() - scaled.origin.y.as_f32()).abs() < 1.5
+                && (b.size.width.as_f32() - scaled.size.width.as_f32()).abs() < 1.5
+                && (b.size.height.as_f32() - scaled.size.height.as_f32()).abs() < 1.5
+        })
+        .filter_map(|q| q.background.as_solid())
+        .find(|c| c.a > 0.01);
+    if selected {
+        let expected = cx.update(|_, cx| cx.theme().success);
+        let color = bg.unwrap_or_else(|| panic!("no filled quad for selected {selector}"));
+        assert!(
+            (color.h - expected.h).abs() < 1e-3
+                && (color.s - expected.s).abs() < 1e-3
+                && (color.l - expected.l).abs() < 1e-3,
+            "{selector} selected bg {color:?} != success {expected:?}"
+        );
+    } else {
+        assert!(
+            bg.is_none(),
+            "{selector} unselected should not be filled, got {bg:?}"
+        );
+    }
+}
+
+#[gpui_kit::test]
+fn segmented_options_use_green_selected_state(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let store = ConfigStore::new(dir.path().to_path_buf());
+    let (view, cx) = init_window(cx, store);
+    click_selector(cx, "tab-settings");
+    view.update(cx, |app, _| {
+        app.scroll.set_offset(gpui_kit::point(px(0.), px(-1050.)));
+    });
+
+    assert_option_button_green(cx, "asr-lang-zh", true);
+    assert_option_button_green(cx, "asr-lang-en", false);
+    click_selector(cx, "asr-lang-en");
+    assert_option_button_green(cx, "asr-lang-zh", false);
+    assert_option_button_green(cx, "asr-lang-en", true);
+
+    view.update(cx, |app, _| {
+        app.scroll.set_offset(gpui_kit::point(px(0.), px(-600.)));
+    });
+    click_selector(cx, "voice-add-mic");
+    view.update(cx, |app, _| {
+        app.scroll.set_offset(gpui_kit::point(px(0.), px(-650.)));
+    });
+    assert_option_button_green(cx, "voice-slot-mode-mic-record", true);
+    assert_option_button_green(cx, "voice-slot-mode-mic-asr", false);
+    click_selector(cx, "voice-slot-mode-mic-asr");
+    assert_option_button_green(cx, "voice-slot-mode-mic-record", false);
+    assert_option_button_green(cx, "voice-slot-mode-mic-asr", true);
 }
 
 #[gpui_kit::test]

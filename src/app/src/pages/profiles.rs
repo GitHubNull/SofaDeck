@@ -16,12 +16,8 @@ pub fn render(app: &mut DeckApp, cx: &mut Context<DeckApp>) -> impl IntoElement 
     let mut list = div().flex().flex_col().gap_3();
     if app.profiles.profiles.is_empty() {
         list = list.child(
-            div()
-                .p_5()
-                .rounded_lg()
-                .border_1()
-                .border_dashed()
-                .border_color(theme.border)
+            crate::ui::section_card(theme)
+                .debug_selector(|| "profiles-empty-state".into())
                 .text_sm()
                 .text_color(theme.muted_foreground)
                 .child("暂无应用布局。前台窗口切换到不同应用时，可自动套用不同的按键映射。"),
@@ -33,19 +29,13 @@ pub fn render(app: &mut DeckApp, cx: &mut Context<DeckApp>) -> impl IntoElement 
         let rules = format_rules(profile);
         let enabled = profile.enabled;
 
-        let card = div()
+        let card = crate::ui::section_card(theme)
             .p_4()
-            .rounded_lg()
-            .border_1()
+            .debug_selector(move || format!("profile-card-{ix}"))
             .border_color(if is_active {
                 theme.primary
             } else {
                 theme.border
-            })
-            .bg(if is_active {
-                theme.primary.opacity(0.06)
-            } else {
-                theme.secondary
             })
             .flex()
             .items_center()
@@ -93,6 +83,7 @@ pub fn render(app: &mut DeckApp, cx: &mut Context<DeckApp>) -> impl IntoElement 
                     .child(
                         Switch::new(("profile-enabled", ix))
                             .checked(enabled)
+                            .color(theme.success)
                             .on_click(cx.listener(move |this, checked: &bool, window, cx| {
                                 if let Some(p) = this.profiles.profiles.get_mut(ix) {
                                     p.enabled = *checked;
@@ -119,7 +110,7 @@ pub fn render(app: &mut DeckApp, cx: &mut Context<DeckApp>) -> impl IntoElement 
                             .compact()
                             .label("匹配规则")
                             .on_click(cx.listener(move |this, _, window, cx| {
-                                open_profile_dialog(this, Some(ix), window, cx);
+                                open_profile_dialog(this, Some(ix), false, window, cx);
                             })),
                     )
                     .child(
@@ -194,16 +185,15 @@ pub fn render(app: &mut DeckApp, cx: &mut Context<DeckApp>) -> impl IntoElement 
                                 .label("新增布局")
                                 .debug_selector(|| "add-profile".into())
                                 .on_click(cx.listener(|this, _, window, cx| {
-                                    open_profile_dialog(this, None, window, cx);
+                                    open_profile_dialog(this, None, false, window, cx);
                                 })),
                         ),
                 ),
         )
         .child(
-            div()
+            crate::ui::section_card(theme)
                 .p_3()
-                .rounded_lg()
-                .bg(theme.muted.opacity(0.4))
+                .debug_selector(|| "profiles-current-window-bar".into())
                 .flex()
                 .items_center()
                 .justify_between()
@@ -215,7 +205,7 @@ pub fn render(app: &mut DeckApp, cx: &mut Context<DeckApp>) -> impl IntoElement 
                         .label("用当前窗口新建")
                         .debug_selector(|| "add-current-window".into())
                         .on_click(cx.listener(|this, _, window, cx| {
-                            open_profile_dialog(this, Some(usize::MAX), window, cx);
+                            open_profile_dialog(this, Some(usize::MAX), false, window, cx);
                         })),
                 ),
         )
@@ -239,9 +229,10 @@ fn format_rules(profile: &AppProfile) -> String {
     parts.join("  |  ")
 }
 
-fn open_profile_dialog(
+pub(crate) fn open_profile_dialog(
     app: &mut DeckApp,
     index: Option<usize>,
+    select_new: bool,
     window: &mut Window,
     cx: &mut Context<DeckApp>,
 ) {
@@ -411,6 +402,9 @@ fn open_profile_dialog(
                                 .map(|p| p.overrides.clone())
                                 .unwrap_or_default(),
                         });
+                        if select_new {
+                            this.scope = EditingScope::Profile(this.profiles.profiles.len() - 1);
+                        }
                     }
                     this.commit(window, cx);
                 });

@@ -9,7 +9,7 @@
 
 把蓝牙电视遥控器变成电脑的快捷键面板。使用 **Rust + [GPUI Kit](https://github.com/longbridge/gpui-component)** 构建，功能参考 [MoteDeck](https://github.com/HZDavy/MoteDeck)。
 
-> **当前版本**：v0.4.4
+> **当前版本**：v0.4.5
 > **已支持平台**：Linux Mint / Ubuntu（X11 会话，如 Cinnamon）
 > **首发适配硬件**：Google Chromecast Voice Remote（USB VID:PID `18d1:9450` / `18d1:9451`）
 > **架构预留**：Windows、macOS 平台后端（`VoiceCapture`、`TrayIcon`、`AutoLaunch` 已在 Linux 落地）。

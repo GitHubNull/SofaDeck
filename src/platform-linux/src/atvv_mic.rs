@@ -213,10 +213,17 @@ impl AtvvMicController {
             self.next_keepalive_at = Some(now + KEEPALIVE_INTERVAL);
             return None;
         }
-        if matches!(data, [0x00] | [0x00, 0x00 | 0x02]) {
+        if data.first() == Some(&0x00) {
             self.stream = None;
             self.open_sent = false;
             self.next_keepalive_at = None;
+            if self.mic_wanted
+                && let Some(caps) = self.caps
+            {
+                self.open_sent = true;
+                self.next_keepalive_at = Some(now + KEEPALIVE_INTERVAL);
+                return Some(mic_open_command(&caps));
+            }
         }
         None
     }

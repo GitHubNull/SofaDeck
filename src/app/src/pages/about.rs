@@ -10,8 +10,6 @@ use crate::update::UpdateUiState;
 
 pub fn render(app: &DeckApp, cx: &mut Context<DeckApp>) -> impl IntoElement {
     let theme = cx.theme();
-    let border = theme.border;
-    let secondary = theme.secondary;
     let muted_foreground = theme.muted_foreground;
     let config_dir = app
         .store
@@ -27,12 +25,8 @@ pub fn render(app: &DeckApp, cx: &mut Context<DeckApp>) -> impl IntoElement {
         .gap_4()
         .child(div().text_xl().font_weight(FontWeight::BOLD).child("关于 SofaDeck"))
         .child(
-            div()
-                .p_5()
-                .rounded_lg()
-                .border_1()
-                .border_color(border)
-                .bg(secondary)
+            crate::ui::section_card(theme)
+                .debug_selector(|| "about-section-info".into())
                 .flex()
                 .flex_col()
                 .gap_3()
@@ -75,18 +69,12 @@ pub fn render(app: &DeckApp, cx: &mut Context<DeckApp>) -> impl IntoElement {
 
 fn update_card(app: &DeckApp, cx: &mut Context<DeckApp>) -> impl IntoElement {
     let theme = cx.theme();
-    let border = theme.border;
-    let secondary = theme.secondary;
     let muted_foreground = theme.muted_foreground;
     let busy = app.update_state.is_busy();
     let checking = matches!(app.update_state, UpdateUiState::Checking);
 
-    div()
-        .p_5()
-        .rounded_lg()
-        .border_1()
-        .border_color(border)
-        .bg(secondary)
+    crate::ui::section_card(theme)
+        .debug_selector(|| "about-section-update".into())
         .flex()
         .flex_col()
         .gap_3()
@@ -119,6 +107,7 @@ fn update_card(app: &DeckApp, cx: &mut Context<DeckApp>) -> impl IntoElement {
                             Switch::new("switch-update-auto-check")
                                 .accessibility_label("自动检查更新")
                                 .checked(app.settings.update.auto_check)
+                                .color(theme.success)
                                 .on_change(cx.listener(|this, checked: &bool, _, cx| {
                                     this.set_update_auto_check(*checked, cx);
                                 })),

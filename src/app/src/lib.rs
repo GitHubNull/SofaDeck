@@ -1,40 +1,34 @@
 pub mod app;
 pub mod pages;
 mod runtime;
+mod ui;
 pub mod update;
 mod view;
 mod voice_actions;
 
 use std::borrow::Cow;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
-use gpui_kit::assets::{Assets, icon_assets};
+use gpui_kit::assets::Assets;
 use gpui_kit::{
-    AppContext as _, AssetSource, Bounds, Result, SharedString, Size, TaskExt as _, WindowBounds,
-    WindowOptions, application, px, size,
+    AppContext as _, AssetSource, Bounds, RenderImage, Result, SharedString, Size, TaskExt as _,
+    WindowBounds, WindowOptions, application, px, size,
 };
 
 use sofadec_platform_linux::single_instance::{InstanceGuard, acquire_default};
 
 use crate::app::DeckApp;
 
-icon_assets!(RemoteIcons, [ArrowLeft, House, Power, VolumeX]);
-
 #[derive(Clone, Copy, Debug, Default)]
 pub struct AppAssets;
 
 impl AssetSource for AppAssets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
-        if let Some(data) = RemoteIcons.load(path)? {
-            return Ok(Some(data));
-        }
         Assets.load(path)
     }
 
     fn list(&self, path: &str) -> Result<Vec<SharedString>> {
-        let mut out = RemoteIcons.list(path)?;
-        out.extend(Assets.list(path)?);
-        Ok(out)
+        Assets.list(path)
     }
 }
 
@@ -47,6 +41,23 @@ pub fn load_window_icon() -> Option<Arc<image::RgbaImage>> {
             None
         }
     }
+}
+
+pub fn load_remote_image() -> Arc<RenderImage> {
+    static REMOTE_IMAGE: OnceLock<Arc<RenderImage>> = OnceLock::new();
+    REMOTE_IMAGE
+        .get_or_init(|| {
+            let png = include_bytes!("../../../doc/assets/remote-chromecast.png");
+            let mut rgba = image::load_from_memory_with_format(png, image::ImageFormat::Png)
+                .expect("embedded remote PNG decodes")
+                .into_rgba8();
+            // GPUI's RenderImage samples BGRA channel order.
+            for px in rgba.pixels_mut() {
+                px.0.swap(0, 2);
+            }
+            Arc::new(RenderImage::new(vec![image::Frame::new(rgba)]))
+        })
+        .clone()
 }
 
 pub fn run() {

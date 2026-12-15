@@ -15,9 +15,13 @@ CaptureWorker::fanout_chunk ──mpsc::SyncSender<PcmChunk>(32)──► sofade
                                               pactl module-pipe-source (PipeWire/Pulse)
 ```
 
-- **模块生命周期**：`VirtualMic::start` 先 `create_fifo`（拒绝覆盖已存在的非 FIFO 文件），再经 `PactlRunner::load_pipe_source` 调用 `pactl load-module module-pipe-source source_name=<sanitized> file=<fifo> format=s16le channels=1 rate=16000`。
+- **模块生命周期**：`VirtualMic::start` 先 `create_fifo`（拒绝覆盖已存在的非 FIFO 文件），再经 `PactlRunner::load_pipe_source` 调用 `pactl load-module module-pipe-source source_name=<sanitized> file=<fifo> format=s16le channels=1 rate=16000 source_properties="device.description=\"SofaDeck Microphone\" device.class=microphone media.name=<sanitized> node.driver=false priority.driver=0"`。
+  - **`source_properties` 语法与引号**：`libpipewire-module-pipe-tunnel` 经 PulseAudio `module_args_add_props` 解析，使用 **PulseAudio proplist 语法**（`key=value` 空格分隔），**不是 SPA JSON `{ }`**；整个值必须用双引号包裹并转义内层双引号，否则 `pactl` 会按空格拆断含空格的 description。
+  - **WirePlumber 状态隔离**：`module-pipe-source` 默认硬编码 `media.name="pipe"`，WirePlumber `restore-stream` 以 `Audio/Source:media.name:pipe:*` 为键恢复共享状态（实测所有未指定 `media.name` 的管道源会被恢复为 `mute=true`、88% 音量）。指定唯一 `media.name=<source_name>` 并在加载后依次调用 `set_source_mute(name, false)` 与 `set_source_volume(name, 100)`，保证每次启动可用且状态独立。
+  - **音频图时钟防抢占**：PipeWire 隧道默认 `node.driver=true priority.driver=50000`，当 Cinnamon 声音设置的电平表（peak-detect monitor）attach 时，16kHz FIFO 会抢占 48kHz 桌面音频图时钟，引发 RT `on_timeout`/重同步卡死。显式设置 `node.driver=false priority.driver=0` 后由桌面默认设备继续驱动时钟。
+  - **`pactl` 超时兜底**：所有 `pactl` 调用经 `run_command_with_timeout("pactl", args, PACTL_TIMEOUT = 3s)` 执行（`try_wait` 每 20ms 轮询，超时 `kill` + `wait`），防止声音服务器卡顿时无限阻塞引擎线程。
   - **模块 ID 必须用 `u32`**：PipeWire 返回的模块号可能 ≥ 2³¹（实测 `536870915`）。
-  - `Drop` / `stop` 顺序：置 `stop` 标志 → `join` 写线程 → `unload_module(id)` → 删除 FIFO。
+  - `Drop` / `stop` 顺序：置 `stop` 标志 → 丢弃 `tx` → `join` 写线程 → `unload_module(id)` → 删除 FIFO。
 - **FIFO 打开与写入**：写线程每轮循环开头若 `writer.is_none()` 就用 `libc::open(O_WRONLY | O_NONBLOCK | O_CLOEXEC)` 尝试打开（避免无读者时永久阻塞，PipeWire 在模块加载后立即 attach 读端），打开后用 `fcntl(F_SETFL, 0)` 恢复阻塞写；写失败（读者断开）则置空等待重连。
 - **非阻塞实时分发**：`voice/routing.rs::fanout_chunk` 用 `try_send` 推入容量 32 的 `SyncSender`，满/断开仅记 `debug` 丢弃，绝不阻塞 ATVV 解码线程。`mode == Vmic` 且 `has_vmic()` 时跳过 `postprocess` 落盘链，直接流式输出；`route_finished` 返回 `FinishedRoute::VmicStreamed`，发静默 `Discarded` 复位锁存、不写 WAV。
 - **流式重采样（`voice/resample.rs`）**：`LinearResampler` 仅保存 `(from_rate, to_rate, out_index, total_in, prev_sample)` O(1) 状态。线性插值位置 `pos = out_index * from_rate`，每个分片暂扣最后一个输入样本，待下一包到达再插值，`flush` 时补齐末端；任意 BLE 分包切分的结果与一次性重采样逐位一致。

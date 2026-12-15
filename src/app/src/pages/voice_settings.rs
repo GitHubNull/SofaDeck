@@ -7,6 +7,7 @@ use sofadec_engine::VoiceSessionState;
 use sofadec_platform_linux::vmic::VirtualMicStatus;
 
 use crate::app::DeckApp;
+use crate::ui::section_card;
 
 pub fn button_key(button: ButtonId) -> String {
     format!("{button:?}").to_lowercase()
@@ -67,12 +68,8 @@ pub fn render_card(app: &DeckApp, cx: &mut Context<DeckApp>) -> impl IntoElement
         );
     }
 
-    div()
-        .p_5()
-        .rounded_lg()
-        .border_1()
-        .border_color(theme.border)
-        .bg(theme.secondary)
+    section_card(&theme)
+        .debug_selector(|| "settings-section-voice".into())
         .flex()
         .flex_col()
         .gap_4()
@@ -140,6 +137,7 @@ fn render_vmic_row(app: &DeckApp, cx: &mut Context<DeckApp>) -> impl IntoElement
                     Switch::new("switch-virtual-mic")
                         .accessibility_label("启用虚拟麦克风")
                         .checked(app.settings.virtual_mic.enabled)
+                        .color(theme.success)
                         .on_change(cx.listener(|this, checked: &bool, _, cx| {
                             this.set_virtual_mic_enabled(*checked, cx);
                         })),
@@ -158,11 +156,13 @@ fn render_slot_row(
     for mode in VoiceMode::ALL {
         let mode_key = format!("{mode:?}").to_lowercase();
         let selected = slot.mode == mode;
-        let btn = Button::new(format!("voice-slot-mode-btn-{key}-{mode_key}"))
-            .compact()
-            .label(mode.label())
-            .accessibility_label(format!("{} 出口模式 {}", button.label(), mode.label()));
-        let btn = if selected { btn.primary() } else { btn.ghost() };
+        let btn = crate::ui::option_toggle_button(
+            format!("voice-slot-mode-btn-{key}-{mode_key}"),
+            mode.label(),
+            selected,
+            theme,
+        )
+        .accessibility_label(format!("{} 出口模式 {}", button.label(), mode.label()));
         mode_group = mode_group.child(
             div()
                 .debug_selector({
@@ -226,6 +226,7 @@ fn render_slot_row(
                                     Switch::new(format!("voice-slot-enable-switch-{key}"))
                                         .accessibility_label(format!("启用 {}", button.label()))
                                         .checked(slot.enabled)
+                                        .color(theme.success)
                                         .on_change(cx.listener(
                                             move |this, checked: &bool, _, cx| {
                                                 this.set_voice_slot_enabled(button, *checked, cx);
@@ -263,6 +264,7 @@ fn render_slot_row(
                                     Switch::new(format!("voice-slot-latch-switch-{key}"))
                                         .accessibility_label(format!("{} 短按锁存", button.label()))
                                         .checked(slot.latch)
+                                        .color(theme.success)
                                         .on_change(cx.listener(
                                             move |this, checked: &bool, _, cx| {
                                                 this.set_voice_slot_latch(button, *checked, cx);

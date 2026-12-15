@@ -304,18 +304,43 @@ pub fn open_action_editor(
     window: &mut Window,
     cx: &mut Context<DeckApp>,
 ) {
-    let effective = app.active_router().effective_bindings();
-    let current = match app.scope {
-        EditingScope::Global => app.bindings.bindings.action_for(button, trigger),
-        EditingScope::Profile(_) => effective.action_for(button, trigger),
+    let profile_override = match app.scope {
+        EditingScope::Global => None,
+        EditingScope::Profile(ix) => app
+            .profiles
+            .profiles
+            .get(ix)
+            .and_then(|p| crate::pages::buttons::raw_override(p, button, trigger)),
     };
-    let editor = cx.new(|cx| ActionEditor::new(current.cloned(), trigger, window, cx));
+    let has_override = profile_override.is_some();
+    let current = profile_override
+        .cloned()
+        .or_else(|| app.bindings.bindings.action_for(button, trigger).cloned());
+    let editor = cx.new(|cx| ActionEditor::new(current, trigger, window, cx));
     let entity = cx.entity();
 
     window.open_dialog(cx, move |dialog, _, _| {
         let editor = editor.clone();
         let editor_ok = editor.clone();
         let entity = entity.clone();
+        let mut footer = DialogFooter::new();
+        if has_override {
+            let restore_entity = entity.clone();
+            footer = footer.child(
+                div().mr_auto().child(
+                    Button::new("restore-inherit")
+                        .ghost()
+                        .label("恢复继承全局")
+                        .debug_selector(|| "dialog-restore-inherit".into())
+                        .on_click(move |_, window, cx| {
+                            restore_entity.update(cx, |this, cx| {
+                                this.clear_override(button, trigger, window, cx);
+                            });
+                            window.close_dialog(cx);
+                        }),
+                ),
+            );
+        }
         dialog
             .title(format!("设置 {} · {}", button.label(), trigger.label()))
             .width(px(480.))
@@ -327,7 +352,7 @@ pub fn open_action_editor(
                     .show_cancel(true),
             )
             .footer(
-                DialogFooter::new()
+                footer
                     .child(DialogClose::new().trigger(|button| {
                         button
                             .outline()

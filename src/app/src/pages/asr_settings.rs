@@ -52,11 +52,13 @@ pub fn render_card(app: &DeckApp, cx: &mut Context<DeckApp>) -> impl IntoElement
     );
     for &(code, label) in LANGUAGES {
         let selected = asr.language == code;
-        let btn = Button::new(format!("asr-lang-btn-{code}"))
-            .compact()
-            .label(label)
-            .accessibility_label(format!("识别语言 {label}"));
-        let btn = if selected { btn.primary() } else { btn.ghost() };
+        let btn = crate::ui::option_toggle_button(
+            format!("asr-lang-btn-{code}"),
+            label,
+            selected,
+            &theme,
+        )
+        .accessibility_label(format!("识别语言 {label}"));
         lang_row = lang_row.child(
             div()
                 .debug_selector(move || format!("asr-lang-{code}"))
@@ -74,10 +76,12 @@ pub fn render_card(app: &DeckApp, cx: &mut Context<DeckApp>) -> impl IntoElement
     );
     for threads in [1u32, 2, 4] {
         let selected = asr.num_threads == threads;
-        let btn = Button::new(format!("asr-threads-btn-{threads}"))
-            .compact()
-            .label(threads.to_string());
-        let btn = if selected { btn.primary() } else { btn.ghost() };
+        let btn = crate::ui::option_toggle_button(
+            format!("asr-threads-btn-{threads}"),
+            threads.to_string(),
+            selected,
+            &theme,
+        );
         thread_row = thread_row.child(
             div()
                 .debug_selector(move || format!("asr-threads-{threads}"))
@@ -87,12 +91,8 @@ pub fn render_card(app: &DeckApp, cx: &mut Context<DeckApp>) -> impl IntoElement
         );
     }
 
-    div()
-        .p_5()
-        .rounded_lg()
-        .border_1()
-        .border_color(theme.border)
-        .bg(theme.secondary)
+    crate::ui::section_card(&theme)
+        .debug_selector(|| "settings-section-asr".into())
         .flex()
         .flex_col()
         .gap_4()
@@ -278,6 +278,7 @@ fn toggle_row(
                 Switch::new(id)
                     .accessibility_label(title)
                     .checked(checked)
+                    .color(theme.success)
                     .on_change(on_change),
             ),
         )

@@ -11,11 +11,11 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::FileTypeExt;
 use std::os::unix::io::FromRawFd;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use sofadec_core::VirtualMicSettings;
 use sofadec_platform::PlatformError;
@@ -25,7 +25,9 @@ use crate::voice::resample::LinearResampler;
 
 pub const VMIC_SAMPLE_RATE: u32 = 16_000;
 pub const VMIC_CHANNEL_CAPACITY: usize = 32;
+pub const PACTL_TIMEOUT: Duration = Duration::from_secs(3);
 const FIFO_POLL_INTERVAL: Duration = Duration::from_millis(100);
+const PROCESS_POLL_INTERVAL: Duration = Duration::from_millis(20);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum VirtualMicStatus {
@@ -55,14 +57,38 @@ pub fn default_runtime_dir() -> PathBuf {
 }
 
 pub fn pipe_source_args(source_name: &str, fifo: &Path) -> Vec<String> {
+    let name = sanitize_source_name(source_name);
+    // Without a unique media.name, WirePlumber shares the hardcoded "pipe"
+    // restore entry across all pipe sources (leaving new mics muted at 88%).
+    // node.driver=false keeps this 16 kHz FIFO from seizing the 48 kHz graph clock.
+    let props = format!(
+        "source_properties=\"device.description=\\\"SofaDeck Microphone\\\" device.class=microphone media.name={name} node.driver=false priority.driver=0\""
+    );
     vec![
         "load-module".into(),
         "module-pipe-source".into(),
-        format!("source_name={}", sanitize_source_name(source_name)),
+        format!("source_name={name}"),
         format!("file={}", fifo.display()),
         "format=s16le".into(),
         "channels=1".into(),
         format!("rate={VMIC_SAMPLE_RATE}"),
+        props,
+    ]
+}
+
+pub fn set_source_mute_args(source_name: &str, muted: bool) -> Vec<String> {
+    vec![
+        "set-source-mute".into(),
+        sanitize_source_name(source_name),
+        if muted { "1".into() } else { "0".into() },
+    ]
+}
+
+pub fn set_source_volume_args(source_name: &str, percent: u8) -> Vec<String> {
+    vec![
+        "set-source-volume".into(),
+        sanitize_source_name(source_name),
+        format!("{}%", percent.min(100)),
     ]
 }
 
@@ -72,28 +98,72 @@ pub fn unload_module_args(module_id: u32) -> Vec<String> {
 
 pub trait PactlRunner: Send {
     fn load_pipe_source(&mut self, args: &[String]) -> Result<u32, PlatformError>;
+    fn set_source_mute(&mut self, source_name: &str, muted: bool) -> Result<(), PlatformError>;
+    fn set_source_volume(&mut self, source_name: &str, percent: u8) -> Result<(), PlatformError>;
     fn unload_module(&mut self, module_id: u32) -> Result<(), PlatformError>;
 }
 
 #[derive(Debug, Default)]
 pub struct SystemPactl;
 
-fn pactl_output(args: &[String]) -> Result<std::process::Output, PlatformError> {
-    Command::new("pactl")
+pub fn run_command_with_timeout(
+    program: &str,
+    args: &[String],
+    timeout: Duration,
+) -> Result<Output, PlatformError> {
+    let mut child = Command::new(program)
         .args(args)
-        .output()
-        .map_err(|err| PlatformError::Other(format!("无法执行 pactl: {err}")))
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|err| PlatformError::Other(format!("无法执行 {program}: {err}")))?;
+    let started = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => {
+                return child.wait_with_output().map_err(|err| {
+                    PlatformError::Other(format!("读取 {program} 输出失败: {err}"))
+                });
+            }
+            Ok(None) if started.elapsed() < timeout => {
+                thread::sleep(PROCESS_POLL_INTERVAL);
+            }
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(PlatformError::Other(format!(
+                    "{program} 执行超时（{}ms）",
+                    timeout.as_millis()
+                )));
+            }
+            Err(err) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(PlatformError::Other(format!("等待 {program} 失败: {err}")));
+            }
+        }
+    }
+}
+
+fn pactl_output(args: &[String]) -> Result<Output, PlatformError> {
+    run_command_with_timeout("pactl", args, PACTL_TIMEOUT)
+}
+
+fn ensure_pactl_success(output: &Output, action: &str) -> Result<(), PlatformError> {
+    if output.status.success() {
+        return Ok(());
+    }
+    Err(PlatformError::Other(format!(
+        "pactl {action} 失败: {}",
+        String::from_utf8_lossy(&output.stderr).trim()
+    )))
 }
 
 impl PactlRunner for SystemPactl {
     fn load_pipe_source(&mut self, args: &[String]) -> Result<u32, PlatformError> {
         let output = pactl_output(args)?;
-        if !output.status.success() {
-            return Err(PlatformError::Other(format!(
-                "pactl load-module 失败: {}",
-                String::from_utf8_lossy(&output.stderr).trim()
-            )));
-        }
+        ensure_pactl_success(&output, "load-module")?;
         let stdout = String::from_utf8_lossy(&output.stdout);
         stdout
             .trim()
@@ -101,15 +171,19 @@ impl PactlRunner for SystemPactl {
             .map_err(|err| PlatformError::Other(format!("无法解析 pactl 模块编号: {err}")))
     }
 
+    fn set_source_mute(&mut self, source_name: &str, muted: bool) -> Result<(), PlatformError> {
+        let output = pactl_output(&set_source_mute_args(source_name, muted))?;
+        ensure_pactl_success(&output, "set-source-mute")
+    }
+
+    fn set_source_volume(&mut self, source_name: &str, percent: u8) -> Result<(), PlatformError> {
+        let output = pactl_output(&set_source_volume_args(source_name, percent))?;
+        ensure_pactl_success(&output, "set-source-volume")
+    }
+
     fn unload_module(&mut self, module_id: u32) -> Result<(), PlatformError> {
         let output = pactl_output(&unload_module_args(module_id))?;
-        if !output.status.success() {
-            return Err(PlatformError::Other(format!(
-                "pactl unload-module 失败: {}",
-                String::from_utf8_lossy(&output.stderr).trim()
-            )));
-        }
-        Ok(())
+        ensure_pactl_success(&output, "unload-module")
     }
 }
 
@@ -147,6 +221,12 @@ impl VirtualMic {
                 return Err(err);
             }
         };
+        if let Err(err) = runner
+            .set_source_mute(&source_name, false)
+            .and_then(|_| runner.set_source_volume(&source_name, 100))
+        {
+            tracing::warn!(?err, "failed to initialize virtual mic volume/mute");
+        }
 
         let (tx, rx) = mpsc::sync_channel(VMIC_CHANNEL_CAPACITY);
         let stop = Arc::new(AtomicBool::new(false));

@@ -5,6 +5,7 @@ use gpui_kit::*;
 
 use crate::app::DeckApp;
 use crate::pages::{asr_settings, import_export, voice_settings};
+use crate::ui::section_card;
 
 pub fn render(app: &DeckApp, cx: &mut Context<DeckApp>) -> impl IntoElement {
     let theme = cx.theme();
@@ -19,12 +20,8 @@ pub fn render(app: &DeckApp, cx: &mut Context<DeckApp>) -> impl IntoElement {
         .gap_5()
         .child(div().text_xl().font_weight(FontWeight::BOLD).child("通用设置"))
         .child(
-            div()
-                .p_5()
-                .rounded_lg()
-                .border_1()
-                .border_color(theme.border)
-                .bg(theme.secondary)
+            section_card(theme)
+                .debug_selector(|| "settings-section-system".into())
                 .flex()
                 .flex_col()
                 .gap_4()
@@ -61,12 +58,8 @@ pub fn render(app: &DeckApp, cx: &mut Context<DeckApp>) -> impl IntoElement {
                 )),
         )
         .child(
-            div()
-                .p_5()
-                .rounded_lg()
-                .border_1()
-                .border_color(theme.border)
-                .bg(theme.secondary)
+            section_card(theme)
+                .debug_selector(|| "settings-section-recording".into())
                 .flex()
                 .flex_col()
                 .gap_4()
@@ -152,6 +145,7 @@ fn setting_row(
                 Switch::new(id)
                     .accessibility_label(title)
                     .checked(checked)
+                    .color(theme.success)
                     .on_change(on_change),
             ),
         )

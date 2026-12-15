@@ -6,6 +6,18 @@
 
 ## [Unreleased]
 
+## [0.4.5] - 2026-12-15
+
+### Changed
+- **按键映射页改为实物画板布局**：中央显示白色 Chromecast 遥控器实物图（`doc/assets/remote-chromecast.png`），左右两侧排列按键卡片并通过贝塞尔曲线连接至对应实体按键；卡片内直接展示并编辑单击 / 双击 / 长按三种手势，顶部工具栏支持一键「+ 添加应用」与「移除该应用」；应用布局覆盖支持在编辑器左下角一键「恢复继承全局」。
+- **设置与状态面板样式统一**：系统集成、录音存储、语音槽位与采集、本地语音识别、配置备份与恢复、设备连接页已连接设备卡片与运行状态、关于页软件信息与检查更新、应用布局页布局列表卡（生效项以强调色虚线边框与徽标区分）与当前窗口工具条等区块统一改为透明背景 + 虚线边框样式，不再使用灰色实底。
+
+### Fixed
+- **系统托盘图标与软件图标不一致**：托盘不再使用程序化生成的青蓝色圆点，改为内嵌同一份 `doc/assets/icon.png` 品牌图标，在浮点预乘后缩放输出 22×22 与 32×32 两档 ARGB32 像素，避免透明边缘黑晕。
+- **Switch 开关与分段选项选中态颜色**：全仓 Switch 显式设置 `.color(theme.success)`，开启时显示绿色（浅色 `#22c55e` / 深色 `#4ade80`），关闭时保持主题灰色；识别语言、识别线程数、语音槽位出口模式等多选一按钮组统一改用 `ui.rs::option_toggle_button`，选中态使用同款实心绿底白字（带 `selected` / `toggled` 语义，悬停不变回近黑色），不再回落到 `theme.primary`。
+- **虚拟麦克风在 Mint 声音设置中卡死、静音且无法调节**：`module-pipe-source` 通过 `source_properties` 设置唯一 `media.name`（隔离 WirePlumber 默认恢复的共享 `pipe` 静音/88% 音量状态）、`device.description="SofaDeck Microphone"` 与 `device.class=microphone`（让 Cinnamon 声音设置显示友好名称与麦克风图标，而非原始节点名），并显式指定 `node.driver=false priority.driver=0`，避免 16kHz FIFO 在电平表 attach 时抢占 48kHz 桌面音频图时钟导致卡死；加载后主动取消静音并设为 100% 音量，所有 `pactl` 调用增加 3s 超时强杀兜底，不再无限阻塞引擎线程。
+- **语音识别模式短按锁存失效**：锁存期间向采集 worker 发送 `WorkerMsg::SetLatched(true)`，挂起 600ms RX 静默自动收尾，避免重开麦间隙或语句间自然停顿触发 `Discarded`/`Saved` 导致会话提前复位关麦；`AtvvMicController` 在锁存期间收到任意原因码的 `AUDIO_STOP [0x00, ..]`（含 `0x01` 超时）立即重发 `MIC_OPEN`。
+
 ## [0.4.4] - 2026-12-15
 
 ### Added

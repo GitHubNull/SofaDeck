@@ -270,11 +270,13 @@ impl Engine {
         if voice_effect == VoiceSessionEffect::None {
             // The remote stops its physical HTT stream on button release; a
             // latched tap must reopen the mic so audio keeps flowing.
-            if !pressed
-                && matches!(next_voice_state, VoiceSessionState::Latched { .. })
-                && let Some(bridge) = &self.voice_bridge
-            {
-                bridge.open_mic();
+            if !pressed && matches!(next_voice_state, VoiceSessionState::Latched { .. }) {
+                if let Some(voice) = &self.voice_capture {
+                    let _ = voice.sender().send(WorkerMsg::SetLatched(true));
+                }
+                if let Some(bridge) = &self.voice_bridge {
+                    bridge.open_mic();
+                }
             }
             if next_voice_state != prev_voice_state {
                 self.emit(EngineEvent::VoiceSessionState(next_voice_state));
