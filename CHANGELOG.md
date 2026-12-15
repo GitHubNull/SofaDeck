@@ -6,6 +6,9 @@
 
 ## [Unreleased]
 
+### Added
+- **GitHub Actions 自动化编译打包发布（`.github/workflows/release.yml`）**：仅在推送符合语义化版本 2.0.0 的 `v` 前缀标签（如 `v0.5.0`、`v0.5.0-beta.1`）时触发，依次执行标签与 7 个 crate 版本一致性校验、`fmt` / `clippy` / 全量测试门禁、release 编译打包与产物自检，并自动创建 GitHub Release（带 `-` 预发布后缀的标签自动标记为 Pre-release，不触发正式版应用内更新提示）；`.deb` 控制文件版本号将首个 `-` 转为 `~`，确保预发布版在 apt 中低于同号正式版。
+
 ## [0.4.5] - 2026-12-15
 
 ### Changed

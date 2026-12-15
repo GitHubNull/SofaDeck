@@ -8,7 +8,7 @@
 
 ```bash
 sudo apt update
-sudo apt install -y build-essential pkg-config libudev-dev libx11-dev libxkbcommon-dev libxkbcommon-x11-dev libssl-dev
+sudo apt install -y build-essential pkg-config libudev-dev libx11-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libssl-dev libdbus-1-dev libfontconfig1-dev libfreetype-dev
 ```
 
 > **离线 ASR 静态库（v0.4.2 起）**：默认 `asr` feature 依赖 `sherpa-onnx =2.0.4`，首次构建会经 `build.rs` 从 GitHub Releases 下载预编译静态库（遵循 `HTTPS_PROXY`；也可用 `SHERPA_ONNX_ARCHIVE_DIR` 指向本地缓存包或 `SHERPA_ONNX_LIB_DIR` 指向预编译库目录）。不需要 ASR 时可加 `--no-default-features` 构建 `sofadec-platform-linux` / `sofadec-cli`（GUI 与引擎默认开启 `asr`）。虚拟麦克风运行时需要系统提供 `pactl`（PipeWire / PulseAudio，Linux Mint 默认自带）。
@@ -108,6 +108,28 @@ bash script/build-package.sh
 tar -xzf tmp/dist/sofadec-*-linux-x86_64.tar.gz -C tmp/dist/
 bash tmp/dist/sofadec-*-linux-x86_64/script/install-app.sh
 ```
+
+### 场景 E：发布版本（GitHub Actions）
+
+仓库通过 `.github/workflows/release.yml` 实现标签驱动的自动构建与发布。**仅当推送的标签符合带 `v` 前缀的语义化版本 2.0.0（如 `v0.5.0`、`v0.5.0-beta.1`、`v0.5.0-rc.1`）时才会触发发布流程**，普通分支推送与不符合规范的标签不会触发编译打包。
+
+发布前检查清单：
+
+1. 同步修改全部 7 个 crate 的 `Cargo.toml`（`src/{core,platform,platform-linux,engine,cli,app}/Cargo.toml` 与 `test/Cargo.toml`）中的 `version`，使其与目标标签去掉 `v` 后完全一致（例如标签 `v0.5.0-beta.1` 对应 `version = "0.5.0-beta.1"`）。
+2. 执行 `cargo check --workspace` 刷新 `Cargo.lock`，并将 `CHANGELOG.md` 的 `[Unreleased]` 内容归档到 `## [0.5.0-beta.1] - YYYY-MM-DD` 段落（缺失该段落时 CI 仅告警并回退使用 GitHub 自动生成的发布说明）。
+3. 提交发版提交后，创建并推送附注标签：
+   ```bash
+   git tag -a v0.5.0-beta.1 -m "SofaDeck v0.5.0-beta.1"
+   git push origin main v0.5.0-beta.1
+   ```
+
+工作流分为三个阶段：
+
+- **`validate`**：用严格 SemVer 2.0.0 规则校验标签（拒绝前导零、空预发布段、缺少 `v` 前缀等），核对 7 个 `Cargo.toml` 与 `Cargo.lock` 版本一致；根据 `-` 后缀自动判定是否为预发布版（`+build` 元数据不影响判定）。
+- **`build`**：在干净的 `ubuntu-24.04`（x86_64）环境安装系统依赖与 Rust 1.100.1，依次执行 `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets --locked -- -D warnings`、`CARGO_PROFILE_DEV_DEBUG=0 cargo test --workspace --locked`；全部通过后运行 `bash script/build-package.sh`，并对 `.tar.gz`、`.deb`、`SHA256SUMS` 做哈希、CLI 版本与包元数据自检。
+- **`release`**：下载构建产物并复核哈希，提取 `CHANGELOG.md` 对应版本段落生成发布说明，调用 `gh release create` 发布三个资产。带 `-` 预发布后缀的标签会自动加上 `--prerelease`（不会成为 `/releases/latest`，因此不会打扰正式版应用内更新）；发布后会回读 GitHub API 与重新下载资产校验，确保与应用内更新器契约一致。
+
+如需在不推送新标签的情况下验证流水线，可在 GitHub **Actions → release → Run workflow** 中手动指定已有标签并勾选 **dry_run**（只构建与校验，不创建 Release）。
 
 ## 6. 目录与提交约定
 

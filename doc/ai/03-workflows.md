@@ -61,6 +61,7 @@
 1. 执行 `bash script/build-package.sh`：编译 `--release`，`strip` 后输出 `tmp/dist/sofadec-<版本>-linux-x86_64.tar.gz`、`sofadec_<版本>_amd64.deb` 与 `SHA256SUMS`（产物均在 `tmp/`，严禁提交）。
 2. 免 root 安装到当前用户：解压 `.tar.gz` 后运行 `bash script/install-app.sh`（安装二进制、`~/.local/share/applications/sofadec.desktop`、`hicolor/512x512/apps/sofadec.png`，补齐用户级 `hicolor/index.theme` 并执行 `gtk-update-icon-cache`，且在已启用自启时更新 `~/.config/autostart/sofadec.desktop` 的 `Exec` 路径；`.deb` 的 `postinst` 同样刷新系统 `hicolor` 缓存）。
 3. 验证 `_NET_WM_ICON`（`xprop -id <win> _NET_WM_ICON`）、`WM_CLASS`（需匹配 `StartupWMClass=sofadec-app`）与托盘图标；隔离 Xephyr 验证时用 `ffmpeg -f x11grab` 抓图，不干扰宿主 `:0`。
+4. **CI 自动发布（`.github/workflows/release.yml`）**：推送符合 SemVer 2.0.0 的 `v` 前缀标签（`vX.Y.Z[-pre][+build]`，如 `v0.5.0-beta.1`）即自动执行 `validate`（严格 SemVer 校验 + 7 个 `Cargo.toml` 与 `Cargo.lock` 版本一致性检查）→ `build`（§7 完整门禁 + `build-package.sh` + 产物自检）→ `release`（提取 `CHANGELOG.md` 段落并通过 `gh release create` 上传 `.tar.gz`、`.deb`、`SHA256SUMS`）。带 `-` 预发布后缀的标签必须自动标记 GitHub `prerelease: true`（`update.rs` 强制校验二者一致，且 `/releases/latest` 不返回预发布版）；`.deb` 控制文件版本将首个 `-` 转为 `~`，保证 `0.5.0~beta.1 < 0.5.0`。修改工作流或打包脚本后须同步更新 `doc/usage/01-install.md` 与 `doc/dev/01-getting-started.md`。
 
 ## 7. 交付前强制验证清单
 

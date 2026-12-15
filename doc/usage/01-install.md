@@ -39,7 +39,17 @@ cargo build --release --workspace
 
 ## 3. 安装发布包（.deb / .tar.gz）
 
-如果不想从源码构建，可使用 Release 页面或本地 `tmp/dist/` 中的安装包：
+如果不想从源码构建，可从 GitHub 仓库的 **Releases** 页面下载正式发布的安装包，或使用本地 `bash script/build-package.sh` 生成在 `tmp/dist/` 中的安装包。
+
+### 校验下载文件（推荐）
+
+Release 页面提供 `.tar.gz` 绿色包、`.deb` 安装包以及 `SHA256SUMS` 校验文件。将三者下载到同一目录后，先执行：
+
+```bash
+sha256sum -c SHA256SUMS
+```
+
+两个包均显示 `OK` 后再安装。带 **Pre-release** 标记的版本（如 `v0.5.0-beta.1`）为公开测试版，仅供尝鲜与测试，不会触发应用内的正式版自动更新提示；其 `.deb` 元数据版本号采用 Debian `~` 预发布排序（如 `0.5.0~beta.1`），后续可正常被同号正式版（`0.5.0`）覆盖升级。
 
 - **`.deb` 安装包（Linux Mint / Ubuntu 系统级安装，推荐）**：
   ```bash

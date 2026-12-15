@@ -1,0 +1,400 @@
+name: release
+
+'on':
+  push:
+    tags:
+      # Coarse glob filter (GitHub Actions tag filters are globs, not regex).
+      # Strict SemVer 2.0.0 validation runs in the `validate` job.
+      - 'v[0-9]+.[0-9]+.[0-9]+*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing v-prefixed SemVer tag to build (e.g. v0.5.0-beta.1)'
+        required: true
+        type: string
+      dry_run:
+        description: 'Build and verify packages without publishing a GitHub Release'
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.workflow }}-${{ github.event.inputs.tag || github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_NET_LOCKED: 'true'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+
+jobs:
+  validate:
+    name: Validate SemVer tag and version consistency
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+    steps:
+      - name: Check out tagged commit
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+          fetch-depth: 0
+
+      - name: Validate tag and sync versions
+        id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ github.event.inputs.tag }}
+        run: |
+          set -euo pipefail
+
+          TAG="$REF_NAME"
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            TAG="$INPUT_TAG"
+            if ! git rev-parse --verify --quiet "refs/tags/${TAG}" >/dev/null; then
+              echo "::error::Tag '${TAG}' does not exist in the repository."
+              exit 1
+            fi
+            git checkout --detach "refs/tags/${TAG}"
+          fi
+
+          SEMVER_RE='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-((0|[1-9][0-9]*|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*)(\.(0|[1-9][0-9]*|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*))*))?(\+([0-9a-zA-Z-]+(\.[0-9a-zA-Z-]+)*))?$'
+          if [[ ! "$TAG" =~ $SEMVER_RE ]]; then
+            echo "::error::Tag '${TAG}' is not a valid v-prefixed Semantic Version 2.0.0 (expected vX.Y.Z[-pre][+build], e.g. v0.5.0 or v0.5.0-beta.1)."
+            exit 1
+          fi
+
+          VERSION="${TAG#v}"
+          CORE_AND_PRE="${VERSION%%+*}"
+          PRERELEASE=false
+          if [[ "$CORE_AND_PRE" == *-* ]]; then
+            PRERELEASE=true
+          fi
+          DEB_VERSION="${VERSION/-/\~}"
+
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "prerelease=${PRERELEASE}" >> "$GITHUB_OUTPUT"
+
+          manifests=(
+            src/core/Cargo.toml
+            src/platform/Cargo.toml
+            src/platform-linux/Cargo.toml
+            src/engine/Cargo.toml
+            src/cli/Cargo.toml
+            src/app/Cargo.toml
+            test/Cargo.toml
+          )
+          mismatched=0
+          for manifest in "${manifests[@]}"; do
+            crate_version="$(grep -m1 '^version = ' "$manifest" | cut -d'"' -f2)"
+            if [[ "$crate_version" != "$VERSION" ]]; then
+              echo "::error file=${manifest}::Version '${crate_version}' does not match tag version '${VERSION}'."
+              mismatched=1
+            fi
+          done
+
+          if ! awk -v ver="$VERSION" '
+            BEGIN {
+              split("sofadec-app sofadec-cli sofadec-core sofadec-engine sofadec-platform sofadec-platform-linux sofadec-tests", names, " ")
+              for (i in names) wanted[names[i]] = 1
+            }
+            /^name = / {
+              name = $0
+              sub(/^name = "/, "", name)
+              sub(/"$/, "", name)
+              in_pkg = (name in wanted)
+              next
+            }
+            in_pkg && /^version = / {
+              got = $0
+              sub(/^version = "/, "", got)
+              sub(/"$/, "", got)
+              if (got != ver) {
+                printf "::error file=Cargo.lock::Package %s has version %s, expected %s.\n", name, got, ver
+                bad = 1
+              }
+              seen[name] = 1
+              in_pkg = 0
+            }
+            END {
+              for (i in names) {
+                if (!(names[i] in seen)) {
+                  printf "::error file=Cargo.lock::Package %s not found in Cargo.lock.\n", names[i]
+                  bad = 1
+                }
+              }
+              exit bad
+            }
+          ' Cargo.lock; then
+            mismatched=1
+          fi
+
+          if [[ "$mismatched" -ne 0 ]]; then
+            echo "::error::Version mismatch. Bump all 7 Cargo.toml files and refresh Cargo.lock (cargo check --workspace) before tagging ${TAG}."
+            exit 1
+          fi
+
+          if ! awk -v ver="$VERSION" 'index($0, "## [" ver "]") == 1 { found = 1 } END { exit !found }' CHANGELOG.md; then
+            echo "::warning::CHANGELOG.md has no '## [${VERSION}]' section; release notes will fall back to GitHub-generated notes."
+          fi
+
+          echo "Validated ${TAG} (version=${VERSION}, prerelease=${PRERELEASE}, deb_version=${DEB_VERSION})"
+
+  build:
+    name: Quality gates, build and package
+    needs: validate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Check out tagged commit
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+
+      - name: Install system dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential \
+            pkg-config \
+            dpkg-dev \
+            binutils \
+            libx11-dev \
+            libxcb1-dev \
+            libxkbcommon-dev \
+            libxkbcommon-x11-dev \
+            libssl-dev \
+            libdbus-1-dev \
+            libfontconfig1-dev \
+            libfreetype-dev
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: '1.100.1'
+          components: rustfmt,clippy
+
+      - name: Cache sherpa-onnx prebuilt libraries
+        uses: actions/cache@v6
+        with:
+          path: target/sherpa-onnx-prebuilt
+          key: sherpa-onnx-2.0.4-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Cache Cargo build artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Run Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Run workspace tests
+        run: cargo test --workspace --locked
+
+      - name: Build release packages
+        run: bash script/build-package.sh
+
+      - name: Verify release packages
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          set -euo pipefail
+          DIST="tmp/dist"
+          TARBALL="sofadec-${VERSION}-linux-x86_64.tar.gz"
+          DEB="sofadec_${VERSION}_amd64.deb"
+          DEB_VERSION="${VERSION/-/\~}"
+
+          (cd "$DIST" && sha256sum -c SHA256SUMS)
+
+          if ! grep -Eq "^[0-9a-f]{64}  ${TARBALL}$" "$DIST/SHA256SUMS"; then
+            echo "::error::SHA256SUMS is missing the exact two-space entry for ${TARBALL} required by the in-app updater."
+            exit 1
+          fi
+
+          SMOKE_DIR="$(mktemp -d)"
+          trap 'rm -rf "$SMOKE_DIR"' EXIT
+          tar -xzf "$DIST/$TARBALL" -C "$SMOKE_DIR"
+          PKG_DIR="$SMOKE_DIR/sofadec-${VERSION}-linux-x86_64"
+          for rel in sofadec sofadec-app script/install.sh script/install-app.sh script/61-sofadeck.rules script/uinput.conf doc/assets/icon.png; do
+            if [[ ! -f "$PKG_DIR/$rel" ]]; then
+              echo "::error::Tarball is missing expected file: ${rel}"
+              exit 1
+            fi
+          done
+
+          CLI_VERSION="$("$PKG_DIR/sofadec" --version)"
+          if [[ "$CLI_VERSION" != "sofadec ${VERSION}" ]]; then
+            echo "::error::Unexpected CLI version output: '${CLI_VERSION}' (expected 'sofadec ${VERSION}')."
+            exit 1
+          fi
+
+          dpkg-deb --info "$DIST/$DEB"
+          if [[ "$(dpkg-deb --field "$DIST/$DEB" Package)" != "sofadec" ]] \
+            || [[ "$(dpkg-deb --field "$DIST/$DEB" Version)" != "$DEB_VERSION" ]] \
+            || [[ "$(dpkg-deb --field "$DIST/$DEB" Architecture)" != "amd64" ]]; then
+            echo "::error::Unexpected .deb metadata in ${DEB}."
+            exit 1
+          fi
+          DEB_CONTENTS="$(dpkg-deb --contents "$DIST/$DEB")"
+          grep -Eq '\./usr/bin/sofadec-app$' <<< "$DEB_CONTENTS"
+          grep -Eq '\./usr/bin/sofadec$' <<< "$DEB_CONTENTS"
+
+          echo "All package smoke checks passed for ${VERSION}."
+
+      - name: Upload release packages
+        uses: actions/upload-artifact@v7
+        with:
+          name: sofadec-${{ needs.validate.outputs.version }}-linux-x86_64
+          path: |
+            tmp/dist/sofadec-${{ needs.validate.outputs.version }}-linux-x86_64.tar.gz
+            tmp/dist/sofadec_${{ needs.validate.outputs.version }}_amd64.deb
+            tmp/dist/SHA256SUMS
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  release:
+    name: Publish GitHub Release
+    needs: [validate, build]
+    if: ${{ github.event_name == 'push' || !inputs.dry_run }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Check out tagged commit
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+
+      - name: Download release packages
+        uses: actions/download-artifact@v8
+        with:
+          name: sofadec-${{ needs.validate.outputs.version }}-linux-x86_64
+          path: tmp/dist
+
+      - name: Verify downloaded checksums
+        run: (cd tmp/dist && sha256sum -c SHA256SUMS)
+
+      - name: Prepare release notes
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+          PRERELEASE: ${{ needs.validate.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          NOTES_BODY="$(awk -v ver="$VERSION" 'index($0, "## [" ver "]") == 1 { found = 1; next } /^## \[/ { if (found) exit } found' CHANGELOG.md)"
+          if [[ -z "${NOTES_BODY//[[:space:]]/}" ]]; then
+            echo "No CHANGELOG.md section found for ${VERSION}; GitHub-generated notes will be used."
+            exit 0
+          fi
+
+          {
+            if [[ "$PRERELEASE" == "true" ]]; then
+              echo "> **预发布版本（Pre-release）**：${VERSION} 仅供测试尝鲜，不会触发正式版应用内自动更新。"
+              echo ""
+            fi
+            echo "## 本版变更（${VERSION}）"
+            echo ""
+            printf '%s\n' "$NOTES_BODY"
+            echo ""
+            cat <<EOF
+          ## 安装与校验
+
+          下载资产后请先校验 SHA-256：
+          \`\`\`bash
+          sha256sum -c SHA256SUMS
+          \`\`\`
+
+          - **.deb（Linux Mint / Ubuntu 系统级安装，推荐）**：
+            \`\`\`bash
+            sudo apt install ./sofadec_${VERSION}_amd64.deb
+            \`\`\`
+          - **.tar.gz（免 root 用户级安装）**：
+            \`\`\`bash
+            tar -xzf sofadec-${VERSION}-linux-x86_64.tar.gz
+            cd sofadec-${VERSION}-linux-x86_64
+            sudo bash script/install.sh   # 首次使用配置 udev / 用户组权限（之后注销重登）
+            bash script/install-app.sh    # 安装到 ~/.local/bin 与 ~/.local/share
+            \`\`\`
+          EOF
+          } > tmp/release-notes.md
+
+      - name: Create GitHub Release
+        env:
+          TAG: ${{ needs.validate.outputs.tag }}
+          VERSION: ${{ needs.validate.outputs.version }}
+          PRERELEASE: ${{ needs.validate.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          args=(--title "SofaDeck ${TAG}" --verify-tag)
+          if [[ "$PRERELEASE" == "true" ]]; then
+            args+=(--prerelease --latest=false)
+          else
+            args+=(--latest)
+          fi
+          if [[ -s tmp/release-notes.md ]]; then
+            args+=(--notes-file tmp/release-notes.md)
+          else
+            args+=(--generate-notes)
+          fi
+
+          gh release create "$TAG" \
+            "tmp/dist/sofadec-${VERSION}-linux-x86_64.tar.gz" \
+            "tmp/dist/sofadec_${VERSION}_amd64.deb" \
+            "tmp/dist/SHA256SUMS" \
+            "${args[@]}"
+
+      - name: Verify published release against updater contract
+        env:
+          TAG: ${{ needs.validate.outputs.tag }}
+          VERSION: ${{ needs.validate.outputs.version }}
+          PRERELEASE: ${{ needs.validate.outputs.prerelease }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          PKG="sofadec-${VERSION}-linux-x86_64.tar.gz"
+          DEB="sofadec_${VERSION}_amd64.deb"
+
+          gh api "repos/${REPO}/releases/tags/${TAG}" | jq -e \
+            --arg tag "$TAG" \
+            --arg pkg "$PKG" \
+            --arg deb "$DEB" \
+            --argjson pre "$PRERELEASE" \
+            '.tag_name == $tag
+             and .draft == false
+             and .prerelease == $pre
+             and (.assets | length == 3)
+             and (([.assets[].name] | sort) == ([$pkg, $deb, "SHA256SUMS"] | sort))
+             and all(.assets[]; .state == "uploaded" and .size > 0)'
+
+          VERIFY_DIR="$(mktemp -d)"
+          trap 'rm -rf "$VERIFY_DIR"' EXIT
+          gh release download "$TAG" --repo "$REPO" --pattern 'SHA256SUMS' --pattern "$PKG" --dir "$VERIFY_DIR"
+          (cd "$VERIFY_DIR" && sha256sum -c SHA256SUMS --ignore-missing)
+
+          LATEST_TAG="$(gh api "repos/${REPO}/releases/latest" --jq '.tag_name')"
+          if [[ "$PRERELEASE" == "true" ]]; then
+            if [[ "$LATEST_TAG" == "$TAG" ]]; then
+              echo "::error::Prerelease ${TAG} must not become /releases/latest."
+              exit 1
+            fi
+            echo "Prerelease verified; /releases/latest remains at ${LATEST_TAG}."
+          else
+            if [[ "$LATEST_TAG" != "$TAG" ]]; then
+              echo "::error::Stable release ${TAG} is not /releases/latest (got ${LATEST_TAG})."
+              exit 1
+            fi
+            echo "Stable release verified at /releases/latest."
+          fi

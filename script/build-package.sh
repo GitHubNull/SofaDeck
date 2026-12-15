@@ -7,6 +7,8 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
 VERSION="$(grep -m1 '^version = ' src/app/Cargo.toml | cut -d'"' -f2)"
+# Debian treats '-' as the revision separator (0.5.0-beta.1 > 0.5.0); '~' sorts prereleases below stable.
+DEB_VERSION="${VERSION/-/\~}"
 ARCH="$(uname -m)"
 if [[ "$ARCH" != "x86_64" ]]; then
   echo "Error: packaging currently targets x86_64, got $ARCH" >&2
@@ -53,7 +55,7 @@ install -m 0644 script/uinput.conf "$DEB_ROOT/etc/modules-load.d/sofadec-uinput.
 INSTALLED_SIZE="$(du -sk "$DEB_ROOT/usr" | cut -f1)"
 cat > "$DEB_ROOT/DEBIAN/control" <<EOF
 Package: sofadec
-Version: ${VERSION}
+Version: ${DEB_VERSION}
 Section: utils
 Priority: optional
 Architecture: amd64
