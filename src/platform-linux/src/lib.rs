@@ -31,6 +31,8 @@ mod x11_actions;
 #[cfg(target_os = "linux")]
 pub mod x11_text;
 #[cfg(target_os = "linux")]
+pub mod x11_tray;
+#[cfg(target_os = "linux")]
 mod x11_window;
 
 #[cfg(target_os = "linux")]

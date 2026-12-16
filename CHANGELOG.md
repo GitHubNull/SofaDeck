@@ -4,10 +4,13 @@
 
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
-## [Unreleased]
+## [0.4.6] - 2026-12-16
 
 ### Added
 - **GitHub Actions 自动化编译打包发布（`.github/workflows/release.yml`）**：仅在推送符合语义化版本 2.0.0 的 `v` 前缀标签（如 `v0.5.0`、`v0.5.0-beta.1`）时触发，依次执行标签与 7 个 crate 版本一致性校验、`fmt` / `clippy` / 全量测试门禁、release 编译打包与产物自检，并自动创建 GitHub Release（带 `-` 预发布后缀的标签自动标记为 Pre-release，不触发正式版应用内更新提示）；`.deb` 控制文件版本号将首个 `-` 转为 `~`，确保预发布版在 apt 中低于同号正式版。
+
+### Fixed
+- **点击关闭窗口不收缩到托盘、滞留在任务栏且关不掉**：`handle_close_request` 原先调用 `window.minimize_window()`，而 `gpui-pre-linux` 的 X11 `minimize()` 只发送 `WM_CHANGE_STATE(IconicState)`（仅 iconify 到任务栏，Cinnamon grouped-window-list 仍保留按钮）且遗漏 `xcb_flush()`，从关闭回调触发时请求还会滞留在客户端缓冲区；同时自定义标题栏 ×、Alt+F4、任务栏关闭全部被拦截成最小化并返回 `false`，没有任何退出路径。现新增 `platform-linux/src/x11_tray.rs`（`x11rb`，预建连接与 atom 缓存），关闭到托盘时经 EWMH 向根窗口同批 flush 发送 `_NET_WM_STATE_SKIP_TASKBAR` / `_NET_WM_STATE_SKIP_PAGER` 与 `WM_CHANGE_STATE`，使窗口从屏幕与任务栏彻底隐藏、仅留托盘图标；托盘「显示主窗口」/ 单实例唤起先同批发送 `_NET_WM_STATE` REMOVE 与 `_NET_ACTIVE_WINDOW` 再 `activate_window()` + `refresh()` 还原并前置。隐藏能力不可用（无托盘 / 无 X11 句柄 / 连接失败）时关闭直接退出应用，不再留下关不掉的窗口；`--minimized` 自启改为仅在托盘可用时首帧隐藏并做有限次定时重试（用户还原即取消），启动后不再出现在任务栏。
 
 ## [0.4.5] - 2026-12-15
 

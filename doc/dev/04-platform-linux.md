@@ -15,6 +15,7 @@
 | `update.rs` | `fetch_latest_release`、`download_release_package`、`SemVersion`、`UreqUpdateFetcher`（GitHub Releases 检查与 `SHA256SUMS` 校验下载，详见 [10](10-battery-and-updates.md)） | `ureq 3.6`、`serde_json 1`、`sha2 0.10` |
 | `voice/` | `spawn_capture_worker`、`CaptureHandle`、`AudioEvent`、`reassemble` / `adpcm` / `wav`（详见 [07](07-voice-pipeline.md)） | `hound 3.5` |
 | `tray.rs` | `spawn_tray_icon`（StatusNotifierItem，详见 [08](08-tray-and-autostart.md)） | `ksni 0.3.9` |
+| `x11_tray.rs` | `prewarm`、`hide_to_tray`、`restore_from_tray`、`hide_payloads` / `restore_payloads`（EWMH `_NET_WM_STATE_SKIP_TASKBAR/SKIP_PAGER` + `WM_CHANGE_STATE` / `_NET_ACTIVE_WINDOW` ClientMessage，关闭隐藏到托盘与还原，详见 [08](08-tray-and-autostart.md)） | `x11rb 0.13` |
 | `autostart.rs` | `XdgAutoLaunch`（XDG autostart 桌面项，详见 [08](08-tray-and-autostart.md)） | `sofadec-core` |
 | `opener.rs` | `file_uri`、`file_manager_dest`、`show_items_args`、`show_recording_in_folder`（D-Bus `FileManager1.ShowItems` 打开目录并选中录音；Cinnamon 路由 `org.Nemo`，失败回退 `xdg-open`） | 仅 std（外部命令 `dbus-send` / `xdg-open`） |
 | `x11_actions.rs` | `X11DesktopControl`（`DesktopControl` trait）：向 `_NET_ACTIVE_WINDOW` 或按 `_NET_WM_PID`→`/proc/<pid>/comm` / `WM_CLASS` 匹配的窗口（上限 `CLOSE_WINDOWS_LIMIT = 10`）发送 `WM_DELETE_WINDOW` ClientMessage；`warp_pointer` 移动指针 | `x11rb 0.13` |
@@ -80,6 +81,7 @@ device.grab()?; // 发出 EVIOCGRAB
 ## 4.5 X11 窗口控制与单实例注意事项
 
 - **`WM_DELETE_WINDOW`**：构造 `ClientMessageEvent::new(32, win, wm_protocols, [wm_delete, 0, 0, 0, 0])`，以 `EventMask::NO_EVENT` 发送给目标窗口。发送前必须确认目标窗口的 `WM_PROTOCOLS` 支持 `WM_DELETE_WINDOW`；绝不发送 `SIGKILL` 或销毁窗口请求。
+- **隐藏到托盘（`x11_tray.rs`）**：`hide_to_tray(win)` 向根窗口（掩码 `SUBSTRUCTURE_REDIRECT | SUBSTRUCTURE_NOTIFY`，`window` 字段为目标窗口）依次发送 `_NET_WM_STATE` ADD（`[1, skip_taskbar, skip_pager, 1, 0]`）与 `WM_CHANGE_STATE`（`[3, 0, 0, 0, 0]`），并在同一条自有 X11 连接上显式 `flush`；`restore_from_tray(win)` 同批发送 `_NET_WM_STATE` REMOVE 与 `_NET_ACTIVE_WINDOW`（`[1, 0, 0, 0, 0]`）再 `flush`。连接与 atom 在启动时 `prewarm()` 预建，关闭回调内不做阻塞往返；不要用 `is_wayland_session()` 做门禁（XWayland 下同样有 Xcb 窗口句柄且 EWMH 可用）。
 - **单实例竞态处理**：`bind_addr` 返回 `AddrInUse` 时连接并发送 `show\n`，收到 `ok\n` 才返回 `AlreadyRunning`；若遇到 `ConnectionRefused`（旧实例恰好在 bind 与 connect 之间退出），最多重试 3 次重新 `bind_addr`。两者都无法确认时返回错误，由上层 fail-closed 退出。
 
 ## 4. X11 前台窗口追踪（`x11_window.rs`）

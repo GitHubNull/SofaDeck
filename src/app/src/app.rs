@@ -77,6 +77,7 @@ pub struct DeckApp {
     pub(crate) autolaunch: Option<XdgAutoLaunch>,
     pub(crate) single_instance: Option<PrimaryInstance>,
     pub(crate) window_handle: Option<AnyWindowHandle>,
+    pub(crate) startup_hide_cancel: Option<Arc<AtomicBool>>,
     pub(crate) recording_opener: Option<RecordingOpener>,
     pub(crate) quitting: bool,
 }
@@ -213,6 +214,7 @@ impl DeckApp {
             autolaunch,
             single_instance: None,
             window_handle,
+            startup_hide_cancel: None,
             recording_opener,
             quitting: false,
         };
@@ -221,13 +223,16 @@ impl DeckApp {
             app.start_engine(cx);
             app.start_window_fallback(cx);
             app.maybe_auto_check_updates(cx);
+            if let Err(e) = sofadec_platform_linux::x11_tray::prewarm() {
+                tracing::info!("X11 tray helper unavailable: {e}");
+            }
             if app.settings.tray.enabled
                 && let Some(handle) = app.window_handle
             {
                 app.tray = spawn_tray(handle, cx);
             }
-            if start_minimized {
-                window.on_next_frame(|window, _| window.minimize_window());
+            if start_minimized && app.tray.is_some() {
+                app.start_hidden_in_tray(window, cx);
             }
         }
         app

@@ -59,3 +59,27 @@ fn client_decorated_titlebar_places_single_left_aligned_title(cx: &mut TestAppCo
     assert_eq!(about_after.left(), about.left());
     assert!(cx.debug_bounds("tab-device").unwrap().left() == before);
 }
+
+#[gpui_kit::test]
+fn close_request_without_tray_quits_instead_of_minimizing(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let store = ConfigStore::new(dir.path().to_path_buf());
+    let mut deck_slot = None;
+    let (_, cx) = cx.add_window_view(|window, cx| {
+        let view = cx.new(|cx| DeckApp::with_store(window, cx, Some(store), false));
+        deck_slot = Some(view.clone());
+        gpui_kit::component::Root::new(view, window, cx)
+    });
+    let view = deck_slot.unwrap();
+    draw(cx);
+
+    let closed =
+        cx.update(|window, cx| view.update(cx, |app, cx| app.handle_close_request(window, cx)));
+    assert!(
+        closed,
+        "closing without a tray must quit instead of minimizing"
+    );
+}

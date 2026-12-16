@@ -53,13 +53,13 @@ sha256sum -c SHA256SUMS
 
 - **`.deb` 安装包（Linux Mint / Ubuntu 系统级安装，推荐）**：
   ```bash
-  sudo apt install ./sofadec_0.4.5_amd64.deb
+  sudo apt install ./sofadec_0.4.6_amd64.deb
   ```
   会安装 `/usr/bin/sofadec-app`、`/usr/bin/sofadec`、应用菜单启动器 `/usr/share/applications/sofadec.desktop`、图标主题 `sofadec.png` 以及 `udev` / `uinput` 权限规则。
 - **`.tar.gz` 绿色包（支持免 root 用户级安装）**：
   ```bash
-  tar -xzf sofadec-0.4.5-linux-x86_64.tar.gz
-  cd sofadec-0.4.5-linux-x86_64
+  tar -xzf sofadec-0.4.6-linux-x86_64.tar.gz
+  cd sofadec-0.4.6-linux-x86_64
   sudo bash script/install.sh        # 首次使用需配置 udev / 用户组权限（之后注销重登）
   bash script/install-app.sh         # 免 root 安装到 ~/.local/bin 与 ~/.local/share
   # 如需系统级安装：sudo bash script/install-app.sh --prefix /usr/local

@@ -1,5 +1,10 @@
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
 use async_channel::Sender;
 use gpui_kit::*;
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use sofadec_core::{ButtonId, SettingsDoc};
 use sofadec_engine::EngineEvent;
 use sofadec_platform::{AutoLaunch, TrayCommand, TrayIcon, VoiceCaptureEvent};
@@ -7,13 +12,46 @@ use sofadec_platform_linux::autostart::XdgAutoLaunch;
 use sofadec_platform_linux::single_instance::PrimaryInstance;
 use sofadec_platform_linux::tray::spawn_tray_icon;
 use sofadec_platform_linux::vmic::VirtualMicStatus;
+use sofadec_platform_linux::x11_tray;
 
 use crate::app::{DeckApp, LastRecording, RecordingOpener};
 
+const STARTUP_HIDE_RETRIES: usize = 5;
+const STARTUP_HIDE_RETRY_DELAY: Duration = Duration::from_millis(150);
+
+pub(crate) fn x11_window_id(window: &Window) -> Option<u32> {
+    let handle = HasWindowHandle::window_handle(window).ok()?;
+    match handle.as_raw() {
+        RawWindowHandle::Xcb(h) => Some(h.window.get()),
+        RawWindowHandle::Xlib(h) => u32::try_from(h.window).ok(),
+        _ => None,
+    }
+}
+
+pub(crate) fn hide_window_to_tray(window: &Window) -> bool {
+    let Some(id) = x11_window_id(window) else {
+        tracing::warn!("window has no X11 handle; cannot hide to system tray");
+        return false;
+    };
+    match x11_tray::hide_to_tray(id) {
+        Ok(()) => true,
+        Err(e) => {
+            tracing::warn!("failed to hide window to system tray: {e}");
+            false
+        }
+    }
+}
+
 pub(crate) fn activate_main_window(window_handle: AnyWindowHandle, cx: &mut App) {
     let _ = window_handle.update(cx, |_, window, _| {
+        if let Some(id) = x11_window_id(window)
+            && let Err(e) = x11_tray::restore_from_tray(id)
+        {
+            tracing::warn!("failed to restore window from system tray: {e}");
+        }
         window.activate_window();
         window.request_attention();
+        window.refresh();
     });
     cx.activate(true);
 }
@@ -50,6 +88,7 @@ pub(crate) fn spawn_tray(
                 while let Ok(cmd) = rx.recv().await {
                     let alive = this.update(cx, |this, cx| match cmd {
                         TrayCommand::ShowWindow => {
+                            this.cancel_startup_hide();
                             activate_main_window(window_handle, cx);
                         }
                         TrayCommand::Quit => {
@@ -81,8 +120,53 @@ impl DeckApp {
         self.single_instance = Some(primary);
         cx.spawn(async move |this, cx| {
             while rx.recv().await.is_ok() {
-                let alive = this.update(cx, |_, cx| {
+                let alive = this.update(cx, |this, cx| {
+                    this.cancel_startup_hide();
                     activate_main_window(window_handle, cx);
+                });
+                if alive.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    pub(crate) fn cancel_startup_hide(&mut self) {
+        if let Some(cancel) = &self.startup_hide_cancel {
+            cancel.store(true, Ordering::Relaxed);
+        }
+    }
+
+    pub(crate) fn start_hidden_in_tray(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.startup_hide_cancel = Some(cancel.clone());
+        let first_frame = cancel.clone();
+        window.on_next_frame(move |window, _| {
+            if !first_frame.load(Ordering::Relaxed) {
+                let _ = hide_window_to_tray(window);
+            }
+        });
+        let retry_cancel = cancel;
+        cx.spawn(async move |this, cx| {
+            for _ in 0..STARTUP_HIDE_RETRIES {
+                cx.background_executor()
+                    .timer(STARTUP_HIDE_RETRY_DELAY)
+                    .await;
+                if retry_cancel.load(Ordering::Relaxed) {
+                    break;
+                }
+                let alive = this.update(cx, |this, cx| {
+                    if retry_cancel.load(Ordering::Relaxed) {
+                        return;
+                    }
+                    if let Some(handle) = this.window_handle
+                        && let Err(e) = handle.update(cx, |_, window, _| {
+                            let _ = hide_window_to_tray(window);
+                        })
+                    {
+                        tracing::warn!("startup hide retry failed: {e}");
+                    }
                 });
                 if alive.is_err() {
                     break;
@@ -233,8 +317,8 @@ impl DeckApp {
             && self.settings.tray.enabled
             && self.settings.tray.close_to_tray
             && self.tray.is_some()
+            && hide_window_to_tray(window)
         {
-            window.minimize_window();
             return false;
         }
         self.shutdown_background();
